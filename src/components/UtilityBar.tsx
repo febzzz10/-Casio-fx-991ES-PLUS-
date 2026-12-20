@@ -81,7 +81,13 @@ export function UtilityBar({
           onClick={onToggleSound}
           title="Toggle keypad click sound"
           aria-pressed={soundEnabled}
-          className="px-2.5 py-1 rounded-full hover:bg-white/10 transition"
+          className={`px-2.5 py-1 rounded-full transition ${
+            soundEnabled
+              ? lightDesk
+                ? 'bg-emerald-600/15 text-emerald-700 hover:bg-emerald-600/25'
+                : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+              : 'hover:bg-white/10'
+          }`}
         >
           {soundEnabled ? 'SFX On' : 'SFX Off'}
         </button>

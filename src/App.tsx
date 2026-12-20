@@ -27,7 +27,18 @@ import {
   type CalculatorState,
 } from './state/calculatorStore';
 import { clearPersistedState, loadPersistedState, savePersistedState } from './state/persistence';
-import { playKeyClick } from './utils/sound';
+import { getKeyClickProfile, playKeyClick, unlockAudio } from './utils/sound';
+
+const SFX_STORAGE_KEY = 'casio_fx991es_plus_sfx';
+
+function loadSoundPreference(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    return window.localStorage.getItem(SFX_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 const KEYBOARD_MAP: Record<string, KeyId> = {
   '0': 'N0', '1': 'N1', '2': 'N2', '3': 'N3', '4': 'N4',
@@ -67,7 +78,7 @@ export function App() {
     () => createInitialState(true, loadPersistedState())
   );
   const [pressedKey, setPressedKey] = useState<KeyId | null>(null);
-  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(loadSoundPreference);
   const [lightDesk, setLightDesk] = useState(false);
   const [solarCovered, setSolarCovered] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -91,9 +102,39 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [state.poweringOff]);
 
+  // Unlock Web Audio on first user gesture if SFX preference was restored from localStorage
+  useEffect(() => {
+    if (!soundEnabled) return;
+    const onFirstGesture = () => {
+      unlockAudio();
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { once: true, capture: true });
+    window.addEventListener('keydown', onFirstGesture, { once: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture, { capture: true });
+      window.removeEventListener('keydown', onFirstGesture, { capture: true });
+    };
+  }, [soundEnabled]);
+
+  const handleToggleSound = useCallback(() => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(SFX_STORAGE_KEY, next ? '1' : '0');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    if (next) {
+      unlockAudio();
+      playKeyClick(true, 'primary');
+    }
+  }, [soundEnabled]);
+
   const handlePress = useCallback(
     (id: KeyId) => {
-      playKeyClick(soundEnabled, id === 'EQUALS' || id === 'AC');
+      playKeyClick(soundEnabled, getKeyClickProfile(id));
       setPressedKey(id);
       if (pressTimerRef.current) window.clearTimeout(pressTimerRef.current);
       pressTimerRef.current = window.setTimeout(() => setPressedKey(null), 95);
@@ -156,6 +197,10 @@ export function App() {
       if (isXKey) {
         e.preventDefault();
         kbdShiftArmedRef.current = false;
+        playKeyClick(soundEnabled, 'secondary');
+        setPressedKey('RPAREN');
+        if (pressTimerRef.current) window.clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = window.setTimeout(() => setPressedKey(null), 95);
         if (!state.alphaArmed && !state.alphaLocked) {
           dispatch({ type: 'KEY', id: 'ALPHA' });
         }
@@ -169,7 +214,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handlePress, helpOpen, state.mode, state.baseRadix, state.shiftArmed, state.alphaArmed, state.alphaLocked]);
+  }, [handlePress, soundEnabled, helpOpen, state.mode, state.baseRadix, state.shiftArmed, state.alphaArmed, state.alphaLocked]);
 
   const constantsRef: ReferenceItem[] = useMemo(
     () => SCIENTIFIC_CONSTANTS.map((c) => ({ code: c.code, label: `${c.symbol} (${c.name})`, detail: `${c.value} ${c.unit}` })),
@@ -689,7 +734,7 @@ export function App() {
         soundEnabled={soundEnabled}
         lightDesk={lightDesk}
         onCopyResult={handleCopy}
-        onToggleSound={() => setSoundEnabled((v) => !v)}
+        onToggleSound={handleToggleSound}
         onToggleDesk={() => setLightDesk((v) => !v)}
         onLoadDemo={() => dispatch({ type: 'LOAD_DEMO' })}
         onHelpOpenChange={setHelpOpen}
