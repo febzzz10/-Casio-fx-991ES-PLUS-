@@ -1,0 +1,606 @@
+/* Recessed LCD Bezel & Monochrome Sage TN-LCD Screen */
+.lcd-bezel {
+  position: relative;
+  z-index: 1;
+  height: 144px;
+  border-radius: 10px;
+  padding: 6px 8px 8px;
+  background: linear-gradient(180deg, #0b0d0f 0%, #14171a 100%);
+  border: 1px solid #07080a;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.12);
+  box-sizing: border-box;
+  display: flex;
+}
+
+.lcd-glass {
+  position: relative;
+  flex: 1;
+  border-radius: 4px;
+  background: linear-gradient(180deg, var(--lcd-bg-top) 0%, var(--lcd-bg-bottom) 100%);
+  box-shadow: var(--lcd-inner-shadow);
+  color: var(--lcd-ink);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px 5px;
+  box-sizing: border-box;
+  transition: filter 240ms ease;
+}
+
+.lcd-glass--dimmed .lcd-body,
+.lcd-glass--dimmed .lcd-status-bar {
+  opacity: 0.42;
+  transition: opacity 240ms ease;
+}
+
+/* Subtle dot-matrix pixel grid overlay */
+.lcd-glass::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0.04;
+  background-image:
+    linear-gradient(to right, #17201b 1px, transparent 1px),
+    linear-gradient(to bottom, #17201b 1px, transparent 1px);
+  background-size: 2px 2px;
+}
+
+/* Subtle angled glass sheen */
+.lcd-glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.03) 36%,
+    transparent 52%
+  );
+}
+
+/* Top Annunciator Bar (15px) */
+.lcd-status-bar {
+  position: relative;
+  z-index: 2;
+  height: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 7.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--lcd-ink);
+  flex-shrink: 0;
+}
+
+.lcd-status-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.lcd-ann {
+  opacity: 0;
+  transition: opacity 60ms linear;
+  white-space: nowrap;
+}
+
+.lcd-ann.is-on {
+  opacity: 1;
+}
+
+.lcd-ann--box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 9px;
+  height: 9px;
+  padding: 0 1px;
+  font-size: 6.8px;
+  background: var(--lcd-ink);
+  color: var(--lcd-bg-bottom);
+  border-radius: 0.5px;
+}
+
+.lcd-ann--math {
+  font-family: 'STIX Two Text', 'Times New Roman', serif;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.lcd-ann--arrow {
+  font-size: 7px;
+  line-height: 1;
+}
+
+/* Active LCD Body */
+.lcd-body {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.lcd-expr-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: hidden;
+  padding-top: 2px;
+}
+
+.lcd-expr-scroll {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  font-family: 'STIX Two Text', 'Cambria Math', 'JetBrains Mono', monospace;
+  font-size: 20px;
+  line-height: 1.15;
+  color: var(--lcd-ink);
+}
+
+.lcd-overflow-arrow {
+  position: absolute;
+  top: 4px;
+  font-size: 9px;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  color: var(--lcd-ink);
+  background: var(--lcd-bg-top);
+  padding: 0 1px;
+  z-index: 3;
+}
+
+.lcd-overflow-arrow--left {
+  left: 0;
+}
+
+.lcd-overflow-arrow--right {
+  right: 0;
+}
+
+.lcd-result-area {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  min-height: 30px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--lcd-ink);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.lcd-result-prefix {
+  margin-right: auto;
+  font-size: 13px;
+  font-weight: 600;
+  align-self: flex-end;
+  padding-bottom: 3px;
+}
+
+.lcd-result-math {
+  font-family: 'STIX Two Text', 'Cambria Math', 'JetBrains Mono', monospace;
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+/* Blinking Cursor */
+@keyframes lcd-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.math-cursor {
+  display: inline-block;
+  width: 1.5px;
+  height: 1.05em;
+  background: var(--lcd-ink);
+  vertical-align: middle;
+  margin: 0 -0.75px;
+  animation: lcd-blink 1.06s steps(1) infinite;
+  position: relative;
+  z-index: 2;
+}
+
+.math-cursor--overwrite {
+  width: 0.62em;
+  height: 1.05em;
+  margin: 0 0;
+  background: rgba(23, 32, 27, 0.72);
+  border-radius: 1px;
+}
+
+/* Empty Editable Slot */
+.math-empty-slot {
+  display: inline-block;
+  width: 9px;
+  height: 11px;
+  border: 1px dashed var(--lcd-ink);
+  vertical-align: middle;
+  margin: 0 1px;
+  box-sizing: border-box;
+  opacity: 0.88;
+}
+
+.math-slot {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1em;
+}
+
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 1.5px;
+  font-size: 0.78em;
+  line-height: 1.05;
+}
+
+.math-frac-num {
+  padding: 0 2px 1px;
+  border-bottom: 1.4px solid var(--lcd-ink);
+  min-width: 10px;
+  display: flex;
+  justify-content: center;
+}
+
+.math-frac-den {
+  padding: 1px 2px 0;
+  min-width: 10px;
+  display: flex;
+  justify-content: center;
+}
+
+.math-mixed {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  gap: 1px;
+}
+
+.math-root {
+  display: inline-flex;
+  align-items: stretch;
+  vertical-align: middle;
+  margin: 0 1px;
+}
+
+.math-root-index {
+  font-size: 0.58em;
+  align-self: flex-start;
+  margin-right: -3px;
+  margin-top: -1px;
+  z-index: 1;
+}
+
+.math-root-sign {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.math-root-body {
+  border-top: 1.35px solid var(--lcd-ink);
+  padding: 1px 2px 0;
+  display: inline-flex;
+  align-items: center;
+  min-width: 10px;
+}
+
+.math-sup {
+  display: inline-flex;
+  align-items: flex-start;
+  font-size: 0.68em;
+  vertical-align: super;
+  margin-top: -0.55em;
+  line-height: 1;
+}
+
+.math-sub {
+  display: inline-flex;
+  align-items: flex-end;
+  font-size: 0.66em;
+  vertical-align: sub;
+  margin-bottom: -0.32em;
+  line-height: 1;
+}
+
+.math-abs {
+  display: inline-flex;
+  align-items: stretch;
+  margin: 0 1px;
+}
+
+.math-abs-bar {
+  width: 1.4px;
+  background: var(--lcd-ink);
+  margin: 0 1.5px;
+}
+
+.math-integral {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 1px;
+}
+
+.math-integral-symbol {
+  display: inline-flex;
+  align-items: center;
+  height: 2.55em;
+  flex-shrink: 0;
+}
+
+.math-integral-limits {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  height: 2.7em;
+  margin-left: -1px;
+  margin-right: 3px;
+  font-size: 0.68em;
+  line-height: 1;
+}
+
+.math-integral-expr {
+  display: inline-flex;
+  align-items: center;
+}
+
+.math-sum {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 1px;
+  gap: 2px;
+}
+
+.math-sum-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+}
+
+.math-sum-limit {
+  font-size: 0.56em;
+}
+
+.math-sum-glyph {
+  font-family: 'STIX Two Text', serif;
+  font-size: 1.55em;
+  line-height: 0.9;
+}
+
+.math-deriv {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  gap: 1px;
+}
+
+.math-deriv-at {
+  display: inline-flex;
+  align-items: flex-end;
+  border-left: 1.2px solid var(--lcd-ink);
+  padding-left: 2px;
+  margin-left: 2px;
+  font-size: 0.64em;
+  height: 1.5em;
+}
+
+/* Native LCD Numbered Menus */
+.lcd-menu {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  flex: 1;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.55;
+  padding: 2px 1px;
+  color: var(--lcd-ink);
+}
+
+.lcd-menu-title {
+  font-size: 10px;
+  font-weight: 700;
+  border-bottom: 1px solid rgba(23, 32, 27, 0.35);
+  margin-bottom: 2px;
+  padding-bottom: 1px;
+}
+
+.lcd-menu-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 6px;
+  row-gap: 1px;
+}
+
+.lcd-menu-item {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10.5px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.lcd-menu-item:hover {
+  background: rgba(23, 32, 27, 0.12);
+}
+
+/* Native LCD Spreadsheet / Data Grid */
+.lcd-table-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--lcd-ink);
+}
+
+.lcd-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.lcd-table th {
+  background: var(--lcd-ink);
+  color: var(--lcd-bg-bottom);
+  font-weight: 700;
+  font-size: 9px;
+  padding: 1px 3px;
+  text-align: center;
+  border-right: 1px solid var(--lcd-bg-bottom);
+}
+
+.lcd-table td {
+  border: 1px solid rgba(23, 32, 27, 0.35);
+  padding: 1px 3px;
+  text-align: right;
+  font-size: 10px;
+  height: 15px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.lcd-table td.lcd-cell-idx {
+  width: 22px;
+  text-align: center;
+  background: rgba(23, 32, 27, 0.12);
+  font-size: 9px;
+}
+
+.lcd-table td.is-selected {
+  background: var(--lcd-ink);
+  color: var(--lcd-bg-bottom);
+  font-weight: 700;
+}
+
+.lcd-table-preview {
+  margin-top: auto;
+  border-top: 1px solid rgba(23, 32, 27, 0.4);
+  padding-top: 2px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 17px;
+}
+
+/* Error Overlay */
+.lcd-error {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--lcd-ink);
+  padding: 2px 6px;
+}
+
+.lcd-error-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+
+.lcd-error-row {
+  display: flex;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.lcd-error-key {
+  width: 82px;
+}
+
+/* Power-Off Splash */
+.lcd-off-splash {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Inter', sans-serif;
+  font-weight: 800;
+  font-size: 28px;
+  letter-spacing: 0.14em;
+  color: var(--lcd-ink);
+  animation: casio-fadeout 450ms ease-out forwards;
+}
+
+@keyframes casio-fadeout {
+  0% { opacity: 1; }
+  65% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+
+.lcd-prompt-line {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--lcd-ink);
+  margin-bottom: 4px;
+}
+
+.lcd-contrast-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.lcd-contrast-track {
+  flex: 1;
+  height: 10px;
+  border: 1.5px solid var(--lcd-ink);
+  padding: 1px;
+  display: flex;
+  gap: 1px;
+}
+
+.lcd-contrast-block {
+  flex: 1;
+  height: 100%;
+  background: transparent;
+}
+
+.lcd-contrast-block.is-filled {
+  background: var(--lcd-ink);
+}

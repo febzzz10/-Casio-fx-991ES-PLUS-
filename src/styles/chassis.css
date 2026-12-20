@@ -1,0 +1,662 @@
+:root {
+  /* Chassis & Bezel */
+  --body-base: #191b1e;
+  --body-surface-top: #26292e;
+  --body-surface-mid: #1d1f23;
+  --body-surface-bottom: #121417;
+  --body-edge-highlight: rgba(255, 255, 255, 0.14);
+  --body-recess: #0c0d0f;
+  --bezel-gloss: #0e1012;
+
+  /* Solar Panel */
+  --solar-bg: #321d1a;
+  --solar-cell-line: rgba(16, 7, 6, 0.78);
+  --solar-glare: linear-gradient(
+    132deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.04) 22%,
+    transparent 46%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+
+  /* Monochrome TN-LCD */
+  --lcd-bg-top: #d6e3da;
+  --lcd-bg-bottom: #e2ece5;
+  --lcd-ink: #17201b;
+  --lcd-ink-ghost: rgba(23, 32, 27, 0.045);
+  --lcd-inner-shadow:
+    inset 0 4px 8px rgba(0, 0, 0, 0.28),
+    inset 2px 0 4px rgba(0, 0, 0, 0.14),
+    inset -1px -1px 2px rgba(255, 255, 255, 0.25);
+
+  /* Keycap Materials */
+  --key-metallic-top: #8f949b;
+  --key-metallic-mid: #5a5f66;
+  --key-metallic-bot: #35383e;
+
+  --key-sci-top: #32353b;
+  --key-sci-bot: #1e2024;
+  --key-sci-border: #101214;
+
+  --key-num-top: #72767c;
+  --key-num-bot: #53575c;
+  --key-num-border: #232528;
+
+  --key-accent-green-top: #a1c946;
+  --key-accent-green-bot: #7ca32b;
+  --key-accent-green-border: #445b16;
+
+  /* Printed Legend Inks */
+  --ink-primary: #f4f6f8;
+  --ink-shift: #d3a654;
+  --ink-alpha: #cc6d82;
+  --ink-basen: #5eaad1;
+  --ink-sub-white: #cfd4da;
+}
+
+.calc-scale-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  box-sizing: border-box;
+}
+
+.calc-scaler {
+  width: 384px;
+  height: 804px;
+  transform-origin: center center;
+  flex-shrink: 0;
+}
+
+/* Canonical 384 x 804 2nd Edition Matte-Black Chassis */
+.calc-chassis {
+  position: relative;
+  width: 384px;
+  height: 804px;
+  border-radius: 30px;
+  background:
+    radial-gradient(ellipse 90% 35% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 65%),
+    linear-gradient(
+      90deg,
+      #101214 0%,
+      #272a2f 2.8%,
+      #1d2024 7%,
+      #1b1e22 93%,
+      #272a2f 97.2%,
+      #0e1012 100%
+    );
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.16),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.72),
+    inset 3px 0 6px rgba(255, 255, 255, 0.05),
+    inset -3px 0 6px rgba(255, 255, 255, 0.05),
+    0 28px 60px rgba(0, 0, 0, 0.56),
+    0 8px 20px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  padding: 0 20px 22px;
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  overflow: hidden;
+}
+
+/* Subtle matte plastic micro-grain */
+.calc-chassis::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 30px;
+  pointer-events: none;
+  opacity: 0.032;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.8) 0.5px, transparent 0.5px),
+    radial-gradient(rgba(0, 0, 0, 0.9) 0.5px, transparent 0.5px);
+  background-size: 4px 4px;
+  background-position: 0 0, 2px 2px;
+}
+
+/* Vertical curved side chamfer lines */
+.calc-chassis::after {
+  content: '';
+  position: absolute;
+  inset: 14px 6px;
+  border-radius: 24px;
+  pointer-events: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* Header & Solar Zone (106px) */
+.calc-header {
+  height: 106px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding-top: 18px;
+  box-sizing: border-box;
+  position: relative;
+  z-index: 1;
+}
+
+.calc-header-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.calc-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-left: 2px;
+}
+
+.calc-brand-casio {
+  font-family: 'Inter', sans-serif;
+  font-weight: 800;
+  font-size: 21px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--ink-primary);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+
+.calc-brand-model {
+  font-family: 'Inter', sans-serif;
+  font-weight: 600;
+  font-size: 11px;
+  line-height: 1.1;
+  letter-spacing: 0.03em;
+  color: var(--ink-primary);
+  margin-top: 7px;
+}
+
+.calc-brand-vpam {
+  font-family: 'Inter', sans-serif;
+  font-style: italic;
+  font-weight: 800;
+  font-size: 10.5px;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  color: #dce1e6;
+  margin-top: 3px;
+}
+
+/* Recessed 4-cell Solar Panel */
+.calc-solar {
+  position: relative;
+  width: 152px;
+  height: 40px;
+  border-radius: 5px;
+  background: var(--solar-bg);
+  border: 1.5px solid #090a0b;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.09);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.calc-solar-cell {
+  border-right: 1px solid var(--solar-cell-line);
+  background: linear-gradient(180deg, rgba(65, 34, 30, 0.65) 0%, rgba(36, 18, 16, 0.9) 100%);
+}
+
+.calc-solar-cell:last-child {
+  border-right: none;
+}
+
+.calc-solar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--solar-glare);
+  pointer-events: none;
+}
+
+.calc-edition-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-right: 6px;
+  margin-top: 12px;
+}
+
+.calc-edition {
+  font-family: 'Inter', sans-serif;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-sub-white);
+}
+
+/* Upper Control & Split D-Pad Zone (108px including Row 1 overlap) */
+.calc-controls {
+  position: relative;
+  z-index: 1;
+  height: 112px;
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: 1fr 112px 1fr;
+  grid-template-rows: 52px 54px;
+  align-items: start;
+}
+
+.calc-ctrl-left {
+  grid-column: 1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  align-items: end;
+  padding-right: 4px;
+}
+
+.calc-ctrl-right {
+  grid-column: 3;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  align-items: end;
+  padding-left: 4px;
+}
+
+.calc-dpad-zone {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 14px;
+}
+
+.calc-dpad-recess {
+  position: relative;
+  width: 98px;
+  height: 82px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, #17191c 0%, #121417 70%, #0d0e11 100%);
+  box-shadow:
+    inset 0 3px 6px rgba(0, 0, 0, 0.8),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Textured knurled center hub between the 4 separate pills */
+.calc-dpad-hub {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background-color: #16181b;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.14) 0.7px, transparent 0.7px),
+    radial-gradient(rgba(0, 0, 0, 0.7) 0.7px, transparent 0.7px);
+  background-size: 4px 4px;
+  background-position: 0 0, 2px 2px;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.75);
+  pointer-events: none;
+}
+
+.dpad-btn {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #131518;
+  color: #17191c;
+  background: linear-gradient(180deg, var(--key-metallic-top) 0%, var(--key-metallic-mid) 52%, var(--key-metallic-bot) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    0 2px 0 #090a0b,
+    0 3px 5px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  transition: transform 45ms ease-out, box-shadow 45ms ease-out, filter 45ms ease-out;
+  padding: 0;
+}
+
+.dpad-btn--up {
+  top: 6px;
+  left: 50%;
+  width: 30px;
+  height: 20px;
+  border-radius: 10px 10px 8px 8px;
+  transform: translateX(-50%);
+}
+
+.dpad-btn--down {
+  bottom: 6px;
+  left: 50%;
+  width: 30px;
+  height: 20px;
+  border-radius: 8px 8px 10px 10px;
+  transform: translateX(-50%);
+}
+
+.dpad-btn--left {
+  left: 7px;
+  top: 50%;
+  width: 24px;
+  height: 22px;
+  border-radius: 10px 8px 8px 10px;
+  transform: translateY(-50%);
+}
+
+.dpad-btn--right {
+  right: 7px;
+  top: 50%;
+  width: 24px;
+  height: 22px;
+  border-radius: 8px 10px 10px 8px;
+  transform: translateY(-50%);
+}
+
+.dpad-btn--up:active,
+.dpad-btn--up.is-pressed {
+  transform: translateX(-50%) translateY(1.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 0.5px 0 #090a0b;
+}
+
+.dpad-btn--down:active,
+.dpad-btn--down.is-pressed {
+  transform: translateX(-50%) translateY(1.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 0.5px 0 #090a0b;
+}
+
+.dpad-btn--left:active,
+.dpad-btn--left.is-pressed {
+  transform: translateY(-50%) translateY(1.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 0.5px 0 #090a0b;
+}
+
+.dpad-btn--right:active,
+.dpad-btn--right.is-pressed {
+  transform: translateY(-50%) translateY(1.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 0.5px 0 #090a0b;
+}
+
+.calc-r1-left {
+  grid-column: 1;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  align-items: end;
+  padding-right: 4px;
+  padding-top: 6px;
+}
+
+.calc-r1-right {
+  grid-column: 3;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  align-items: end;
+  padding-left: 4px;
+  padding-top: 6px;
+}
+
+/* Scientific Keypad (R2-R4, 3 x 6) */
+.calc-sci-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  column-gap: 8px;
+  row-gap: 6px;
+  margin-top: 8px;
+}
+
+/* Main Numeric & Operator Keypad (4 x 5) */
+.calc-main-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  column-gap: 10px;
+  row-gap: 7px;
+  margin-top: 16px;
+}
+
+/* Key wrapper holds legend strip directly on chassis above keycap */
+.key-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.key-legends {
+  height: 15px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  padding-bottom: 2px;
+  font-family: 'Inter', sans-serif;
+  font-size: 7.4px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.key-legends--split {
+  justify-content: space-between;
+  padding-left: 1px;
+  padding-right: 1px;
+}
+
+.key-legends--single {
+  justify-content: center;
+}
+
+.key-legends--main {
+  height: 16px;
+  font-size: 8.6px;
+  padding-bottom: 2.5px;
+}
+
+.legend-shift {
+  color: var(--ink-shift);
+  transition: filter 100ms ease;
+}
+
+.legend-alpha {
+  color: var(--ink-alpha);
+  transition: filter 100ms ease;
+}
+
+.legend-basen {
+  color: var(--ink-basen);
+  transition: filter 100ms ease;
+}
+
+.legend-primary {
+  color: var(--ink-primary);
+}
+
+.legend-bracket {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-shift);
+  font-size: 7.8px;
+  letter-spacing: -0.02em;
+}
+
+.legend-bracket::before {
+  content: '┌';
+  font-size: 8px;
+  margin-right: 0.5px;
+  transform: translateY(1px);
+  color: var(--ink-sub-white);
+  opacity: 0.8;
+}
+
+.legend-bracket::after {
+  content: '┐';
+  font-size: 8px;
+  margin-left: 0.5px;
+  transform: translateY(1px);
+  color: var(--ink-sub-white);
+  opacity: 0.8;
+}
+
+/* Modifier brightening when armed */
+.shift-armed .legend-shift,
+.shift-armed .legend-bracket {
+  filter: brightness(1.38) drop-shadow(0 0 2px rgba(211, 166, 84, 0.55));
+}
+
+.alpha-armed .legend-alpha {
+  filter: brightness(1.38) drop-shadow(0 0 2px rgba(204, 109, 130, 0.55));
+}
+
+.basen-active .legend-basen {
+  filter: brightness(1.4) drop-shadow(0 0 2px rgba(94, 170, 209, 0.55));
+}
+
+/* Base keycap */
+.key-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-primary);
+  font-family: 'Inter', sans-serif;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 45ms ease-out, box-shadow 45ms ease-out, filter 45ms ease-out;
+  outline: none;
+  position: relative;
+}
+
+.key-btn:focus-visible,
+.dpad-btn:focus-visible {
+  outline: 1.5px solid rgba(211, 166, 84, 0.85);
+  outline-offset: 2px;
+}
+
+/* Round metallic control keys (SHIFT, ALPHA, MODE, ON) */
+.key-btn--metallic {
+  height: 21px;
+  width: 30px;
+  margin: 0 auto;
+  border-radius: 999px;
+  border: 1px solid #121416;
+  background: radial-gradient(
+    ellipse at 50% 25%,
+    #9aa0a7 0%,
+    #5f646b 52%,
+    #32353b 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 2px 0 #090a0b,
+    0 3px 5px rgba(0, 0, 0, 0.55);
+}
+
+.key-btn--metallic:active,
+.key-btn--metallic.is-pressed {
+  transform: translateY(1.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5), 0 0.5px 0 #090a0b;
+}
+
+.key-btn--metallic.is-armed {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 0 0 1px rgba(211, 166, 84, 0.65),
+    0 2px 0 #090a0b;
+}
+
+/* Dark graphite scientific keys (4x6) */
+.key-btn--sci {
+  height: 27px;
+  border-radius: 5px;
+  border: 1px solid var(--key-sci-border);
+  background: linear-gradient(180deg, var(--key-sci-top) 0%, var(--key-sci-bot) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 0 #090a0b,
+    0 3px 4px rgba(0, 0, 0, 0.46);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.key-btn--sci:active,
+.key-btn--sci.is-pressed {
+  transform: translateY(1.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4), 0 0.5px 0 #090a0b;
+  filter: brightness(0.95);
+}
+
+/* Slate-grey main numeric & operator keys (4x5) */
+.key-btn--num {
+  height: 36px;
+  border-radius: 7px;
+  border: 1px solid var(--key-num-border);
+  background: linear-gradient(180deg, var(--key-num-top) 0%, var(--key-num-bot) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 2.5px 0 #141618,
+    0 4px 5px rgba(0, 0, 0, 0.42);
+  font-size: 19px;
+  font-weight: 600;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.22);
+}
+
+.key-btn--num:active,
+.key-btn--num.is-pressed {
+  transform: translateY(1.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 0.5px 0 #141618;
+  filter: brightness(0.95);
+}
+
+.key-btn--op {
+  font-size: 21px;
+  font-weight: 500;
+}
+
+.key-btn--word {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* Lime-green DEL & AC keys */
+.key-btn--green {
+  height: 36px;
+  border-radius: 7px;
+  border: 1px solid var(--key-accent-green-border);
+  background: linear-gradient(180deg, var(--key-accent-green-top) 0%, var(--key-accent-green-bot) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 2.5px 0 #3a4f12,
+    0 4px 5px rgba(0, 0, 0, 0.42);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.26);
+}
+
+.key-btn--green:active,
+.key-btn--green.is-pressed {
+  transform: translateY(1.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 0.5px 0 #3a4f12;
+  filter: brightness(0.95);
+}
