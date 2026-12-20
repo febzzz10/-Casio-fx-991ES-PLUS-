@@ -165,7 +165,7 @@ class VectorParser {
   }
 
   private parseImplicit(): VectorEvalValue {
-    let left = this.parsePrimary();
+    let left = this.parsePower();
     while (!this.isAtEnd()) {
       const n = this.peek()!;
       const canStart =
@@ -174,11 +174,45 @@ class VectorParser {
         n.type === 'sqrt' ||
         n.type === 'nthRoot' ||
         n.type === 'fraction' ||
+        n.type === 'logBase' ||
         n.type === 'abs';
       if (!canStart) break;
-      left = this.multiply(left, this.parsePrimary());
+      left = this.multiply(left, this.parsePower());
     }
     return left;
+  }
+
+  private parsePower(): VectorEvalValue {
+    let base = this.parsePrimary();
+    while (!this.isAtEnd()) {
+      const n = this.peek()!;
+      if (n.type === 'power') {
+        this.consume();
+        const exp = evaluateVectorSlot(n.exp, this.vcts, this.evalCtx);
+        if (base.kind !== 'scalar' || exp.kind !== 'scalar') {
+          throw new CalcError('Syntax ERROR', 'Vector power unsupported');
+        }
+        base = { kind: 'scalar', value: clean(Math.pow(base.value, exp.value)) };
+      } else if (n.type === 'token' && n.value === '^') {
+        this.consume();
+        const exp = this.parseUnary();
+        if (base.kind !== 'scalar' || exp.kind !== 'scalar') {
+          throw new CalcError('Syntax ERROR', 'Vector power unsupported');
+        }
+        base = { kind: 'scalar', value: clean(Math.pow(base.value, exp.value)) };
+      } else if (n.type === 'token' && n.kind === 'exp10') {
+        this.consume();
+        if (base.kind !== 'scalar') throw new CalcError('Syntax ERROR', '×10^ requires scalar base');
+        const neg = this.peekVal() === '−' || this.peekVal() === '-';
+        if (neg) this.consume();
+        const exp = this.parsePrimary();
+        if (exp.kind !== 'scalar') throw new CalcError('Syntax ERROR', '×10^ exponent must be scalar');
+        base = { kind: 'scalar', value: clean(base.value * Math.pow(10, neg ? -exp.value : exp.value)) };
+      } else {
+        break;
+      }
+    }
+    return base;
   }
 
   private parsePrimary(): VectorEvalValue {
@@ -229,8 +263,8 @@ class VectorParser {
         let depth = 1;
         while (!this.isAtEnd() && depth > 0) {
           const t = this.peek()!;
-          if (t.type === 'token' && (t.kind === 'vct' || t.value === '×' || t.value === '÷' || t.value === 'Dot')) {
-            break;
+          if (t.type === 'token' && (t.kind === 'vct' || t.value === 'Dot')) {
+            throw new CalcError('Syntax ERROR', 'Vector inside scalar function', t.id);
           }
           this.consume();
           fnNodes.push(t);
@@ -239,7 +273,7 @@ class VectorParser {
             else if (t.value === ')') depth--;
           }
         }
-        return { kind: 'scalar', value: evaluateSlot(createSlot(fnNodes), this.evalCtx).decimal.toNumber() };
+        return { kind: 'scalar', value: clean(evaluateSlot(createSlot(fnNodes), this.evalCtx).decimal.toNumber()) };
       }
       throw new CalcError('Syntax ERROR', `Unsupported function ${n.value}`, n.id);
     }

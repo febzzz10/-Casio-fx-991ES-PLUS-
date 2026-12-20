@@ -68,6 +68,11 @@ export function extractFreeVariables(slot: Slot, boundVars: Set<string> = new Se
 export function splitEquationSlot(slot: Slot): { lhs: Slot; rhs: Slot | null } {
   const eqIdx = slot.nodes.findIndex((n) => n.type === 'token' && n.value === '=');
   if (eqIdx < 0) return { lhs: slot, rhs: null };
+  // Reject multiple '=' tokens (T1-15)
+  const secondEq = slot.nodes.findIndex((n, i) => i > eqIdx && n.type === 'token' && n.value === '=');
+  if (secondEq >= 0) {
+    throw new CalcError('Syntax ERROR', 'Multiple "=" operators', slot.nodes[secondEq].id);
+  }
   const lhsNodes = slot.nodes.slice(0, eqIdx);
   const rhsNodes = slot.nodes.slice(eqIdx + 1);
   if (lhsNodes.length === 0 || rhsNodes.length === 0) {
@@ -105,9 +110,17 @@ export function solveEquation(
     }
   };
 
+  const snapZero = (val: number): number => {
+    if (Math.abs(val) < 1e-12) {
+      const fZero = safeF(0);
+      if (Number.isFinite(fZero) && Math.abs(fZero) < 1e-11) return 0;
+    }
+    return val;
+  };
+
   const f0 = safeF(initialGuess);
   if (Number.isFinite(f0) && Math.abs(f0) < 1e-12) {
-    return { x: cleanZero(initialGuess), lrResidual: 0, iterations: 0 };
+    return { x: snapZero(initialGuess), lrResidual: 0, iterations: 0 };
   }
 
   // Phase 1: Damped Newton-Raphson
@@ -150,9 +163,49 @@ export function solveEquation(
     }
   }
 
-  // Phase 2: Bracket search near initialGuess + Brent/bisection hybrid
+  // Phase 2: Collect candidate brackets and skip fake sign changes across poles (T1-13, T1-14)
+  const solveBracket = (a0: number, b0: number): SolveResult | null => {
+    let a = a0;
+    let b = b0;
+    let fa = safeF(a);
+    let fb = safeF(b);
+    for (let iter = 1; iter <= 80; iter++) {
+      let c = 0.5 * (a + b);
+      if (Math.abs(fb - fa) > 1e-15) {
+        const sec = b - fb * ((b - a) / (fb - fa));
+        if (sec > Math.min(a, b) && sec < Math.max(a, b)) {
+          c = sec;
+        }
+      }
+      const fc = safeF(c);
+      if (!Number.isFinite(fc)) c = 0.5 * (a + b);
+      const fmid = safeF(c);
+      if (Number.isFinite(fmid) && Math.abs(fmid) < 1e-11) {
+        return { x: cleanZero(c), lrResidual: 0, iterations: iter };
+      }
+      if (Math.abs(b - a) < 1e-14 * Math.max(1, Math.abs(c))) {
+        if (Number.isFinite(fmid) && Math.abs(fmid) < 1e-6) {
+          return { x: cleanZero(c), lrResidual: Math.abs(fmid) < 1e-11 ? 0 : fmid, iterations: iter };
+        }
+        return null; // Converged onto a pole, not a root
+      }
+      if (fa * fmid < 0) {
+        b = c;
+        fb = fmid;
+      } else {
+        a = c;
+        fa = fmid;
+      }
+    }
+    const finalX = 0.5 * (a + b);
+    const finalRes = safeF(finalX);
+    if (Number.isFinite(finalRes) && Math.abs(finalRes) <= 1e-6) {
+      return { x: cleanZero(finalX), lrResidual: Math.abs(finalRes) < 1e-11 ? 0 : finalRes, iterations: 80 };
+    }
+    return null;
+  };
+
   const radii = [0.5, 1, 2, 5, 10, 25, 100];
-  let bracket: [number, number] | null = null;
   for (const r of radii) {
     const a = initialGuess - r;
     const b = initialGuess + r;
@@ -167,65 +220,18 @@ export function solveEquation(
           return { x: cleanZero(curX), lrResidual: 0, iterations: i };
         }
         if (prevY * curY < 0) {
-          bracket = [prevX, curX];
-          break;
+          const solved = solveBracket(prevX, curX);
+          if (solved) return solved;
         }
       }
       prevX = curX;
       prevY = curY;
     }
-    if (bracket) break;
   }
 
-  if (!bracket) {
-    throw new CalcError("Can't Solve", 'No root found near initial guess');
-  }
-
-  // Bisection + secant (Dekker/Brent-style) on bracket
-  let [a, b] = bracket;
-  let fa = safeF(a);
-  let fb = safeF(b);
-  for (let iter = 1; iter <= 80; iter++) {
-    let c = 0.5 * (a + b);
-    if (Math.abs(fb - fa) > 1e-15) {
-      const sec = b - fb * ((b - a) / (fb - fa));
-      if (sec > Math.min(a, b) && sec < Math.max(a, b)) {
-        c = sec;
-      }
-    }
-    const fc = safeF(c);
-    if (!Number.isFinite(fc)) {
-      c = 0.5 * (a + b);
-    }
-    const fmid = safeF(c);
-    if (Math.abs(fmid) < 1e-11 || Math.abs(b - a) < 1e-13 * Math.max(1, Math.abs(c))) {
-      return {
-        x: cleanZero(c),
-        lrResidual: Math.abs(fmid) < 1e-11 ? 0 : fmid,
-        iterations: iter,
-      };
-    }
-    if (fa * fmid < 0) {
-      b = c;
-      fb = fmid;
-    } else {
-      a = c;
-      fa = fmid;
-    }
-  }
-
-  const finalX = 0.5 * (a + b);
-  const finalRes = safeF(finalX);
-  if (!Number.isFinite(finalRes) || Math.abs(finalRes) > 1e-6) {
-    throw new CalcError("Can't Solve", 'Solver did not converge');
-  }
-  return {
-    x: cleanZero(finalX),
-    lrResidual: Math.abs(finalRes) < 1e-11 ? 0 : finalRes,
-    iterations: 80,
-  };
+  throw new CalcError("Can't Solve", 'No root found near initial guess');
 }
 
 function cleanZero(x: number): number {
-  return Math.abs(x) < 1e-12 ? 0 : x;
+  return x === 0 ? 0 : x;
 }

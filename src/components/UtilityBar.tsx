@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KEYBOARD_SHORTCUTS } from '../data/keymap';
 
 export interface ReferenceItem {
@@ -14,6 +14,7 @@ interface UtilityBarProps {
   onToggleSound: () => void;
   onToggleDesk: () => void;
   onLoadDemo: () => void;
+  onHelpOpenChange?: (open: boolean) => void;
   constantsRef?: ReferenceItem[];
   conversionsRef?: ReferenceItem[];
 }
@@ -25,12 +26,31 @@ export function UtilityBar({
   onToggleSound,
   onToggleDesk,
   onLoadDemo,
+  onHelpOpenChange,
   constantsRef = [],
   conversionsRef = [],
 }: UtilityBarProps) {
   const [openHelp, setOpenHelp] = useState(false);
   const [helpTab, setHelpTab] = useState<'keys' | 'const' | 'conv'>('keys');
   const [copied, setCopied] = useState(false);
+
+  const setHelp = (next: boolean) => {
+    setOpenHelp(next);
+    onHelpOpenChange?.(next);
+  };
+
+  useEffect(() => {
+    if (!openHelp) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setHelp(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc, true);
+    return () => window.removeEventListener('keydown', onEsc, true);
+  }, [openHelp]);
 
   const handleCopy = () => {
     onCopyResult();
@@ -83,7 +103,7 @@ export function UtilityBar({
         </button>
         <button
           type="button"
-          onClick={() => setOpenHelp((v) => !v)}
+          onClick={() => setHelp(!openHelp)}
           title="Keyboard shortcuts, CONST & CONV reference"
           aria-expanded={openHelp}
           className="w-6 h-6 rounded-full flex items-center justify-center font-bold hover:bg-white/10 transition"
@@ -95,7 +115,7 @@ export function UtilityBar({
       {openHelp && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onClick={() => setOpenHelp(false)}
+          onClick={() => setHelp(false)}
           role="dialog"
           aria-modal="true"
           aria-label="Reference Cover Sheet"
@@ -108,7 +128,7 @@ export function UtilityBar({
               <div className="text-sm font-semibold">Hard-Cover Reference Sheet</div>
               <button
                 type="button"
-                onClick={() => setOpenHelp(false)}
+                onClick={() => setHelp(false)}
                 className="text-xs px-2 py-1 rounded bg-white/10 hover:bg-white/20"
               >
                 Close

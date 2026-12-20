@@ -94,11 +94,12 @@ export function integrate(
 
   const recurse = (x1: number, x2: number, localTol: number, depth: number): number => {
     const { kronrod, err } = gk15(x1, x2);
-    if (err <= localTol) {
+    // Relative + absolute tolerance so large magnitudes (e.g. 1e10*sin x) converge cleanly (T1-11)
+    const effTol = Math.max(localTol, 1e-10 * Math.abs(kronrod));
+    if (err <= effTol) {
       return kronrod;
     }
     if (depth >= MAX_DEPTH || Math.abs(x2 - x1) < 1e-13 * (1 + Math.abs(x1))) {
-      // Detect divergent / non-integrable singularity (e.g. ∫_0^1 1/X dX)
       if (err > 1e-3 * Math.max(1, Math.abs(kronrod))) {
         throw new CalcError('Math ERROR', 'Integral did not converge (possible singularity)');
       }
@@ -111,7 +112,14 @@ export function integrate(
     );
   };
 
-  const result = sign * recurse(lo, hi, tol, 0);
+  // Seed initial split (at least 4 sub-intervals) so narrow peaks like exp(-1e6*(x-0.37)^2) aren't skipped
+  const subIntervals = 16;
+  const h = (hi - lo) / subIntervals;
+  let total = 0;
+  for (let i = 0; i < subIntervals; i++) {
+    total += recurse(lo + i * h, lo + (i + 1) * h, tol / subIntervals, 0);
+  }
+  const result = sign * total;
   if (Math.abs(result) < 1e-12) return 0;
   const rounded = Math.round(result);
   if (Math.abs(result - rounded) < 1e-11) return rounded;
@@ -142,6 +150,33 @@ export function differentiate(fn: (x: number) => number, x0: number): number {
     d.push(row);
   }
 
+  // Detect poles, corners (|x| at 0), and step discontinuities (T1-06)
+  const fCenter = (() => {
+    try {
+      return fn(x0);
+    } catch {
+      return NaN;
+    }
+  })();
+  if (!Number.isFinite(fCenter)) {
+    throw new CalcError('Math ERROR', 'Derivative undefined at point');
+  }
+  const hCheck = h0 / 8;
+  const fP = fn(x0 + hCheck);
+  const fM = fn(x0 - hCheck);
+  const dRight = (fP - fCenter) / hCheck;
+  const dLeft = (fCenter - fM) / hCheck;
+  const sideScale = Math.max(1, Math.abs(dRight), Math.abs(dLeft));
+  if (!Number.isFinite(dRight) || !Number.isFinite(dLeft) || Math.abs(dRight - dLeft) > 1e-2 * sideScale) {
+    throw new CalcError('Math ERROR', 'Non-differentiable point');
+  }
+  // Check if central differences are diverging (e.g. 1/x or step)
+  const raw0 = Math.abs(d[0][0]);
+  const raw3 = Math.abs(d[3][0]);
+  if (raw3 > 1e2 * Math.max(1, raw0) && Math.abs(d[3][3] - d[2][2]) > 1e-2 * Math.max(1, Math.abs(d[3][3]))) {
+    throw new CalcError('Math ERROR', 'Derivative diverged');
+  }
+
   const best = d[3][3];
   if (!Number.isFinite(best)) {
     throw new CalcError('Math ERROR', 'Derivative diverged');
@@ -165,17 +200,21 @@ export function summation(fn: (x: number) => number, start: number, end: number)
     throw new CalcError('Time Out', 'Summation iteration limit exceeded');
   }
   let total = 0;
-  let comp = 0; // Kahan summation compensation
+  let comp = 0; // Neumaier compensated summation handles |v| > |total| (T1-12)
   for (let k = start; k <= end; k++) {
     const v = fn(k);
     if (!Number.isFinite(v)) {
       throw new CalcError('Math ERROR', 'Summand undefined');
     }
-    const y = v - comp;
-    const t = total + y;
-    comp = t - total - y;
+    const t = total + v;
+    if (Math.abs(total) >= Math.abs(v)) {
+      comp += (total - t) + v;
+    } else {
+      comp += (v - t) + total;
+    }
     total = t;
   }
+  total += comp;
   if (Math.abs(total) < 1e-13) return 0;
   return total;
 }

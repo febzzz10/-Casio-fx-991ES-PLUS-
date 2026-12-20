@@ -49,24 +49,26 @@ export function MathRenderer({
       return;
     }
     const cursorEl = inner.querySelector('.math-cursor') as HTMLElement | null;
-    let nextOffset = scrollOffset;
-    if (cursorEl) {
-      const innerRect = inner.getBoundingClientRect();
-      const cLeft = cursorEl.getBoundingClientRect().left - innerRect.left;
-      if (cLeft - nextOffset > outerW - 14) {
-        nextOffset = cLeft - outerW + 18;
-      } else if (cLeft - nextOffset < 8) {
-        nextOffset = Math.max(0, cLeft - 14);
+    setScrollOffset((prev) => {
+      let nextOffset = prev;
+      if (cursorEl) {
+        const innerRect = inner.getBoundingClientRect();
+        const cLeft = cursorEl.getBoundingClientRect().left - innerRect.left;
+        if (cLeft - nextOffset > outerW - 14) {
+          nextOffset = cLeft - outerW + 18;
+        } else if (cLeft - nextOffset < 8) {
+          nextOffset = Math.max(0, cLeft - 14);
+        }
+      } else {
+        nextOffset = 0;
       }
-    } else {
-      nextOffset = 0;
-    }
-    const maxOff = Math.max(0, innerW - outerW + 6);
-    nextOffset = Math.max(0, Math.min(maxOff, nextOffset));
-    setScrollOffset(nextOffset);
-    setOverflowLeft(nextOffset > 1);
-    setOverflowRight(nextOffset < maxOff - 1);
-  }, [root, cursor, lineIO, scrollOffset]);
+      const maxOff = Math.max(0, innerW - outerW + 6);
+      nextOffset = Math.max(0, Math.min(maxOff, nextOffset));
+      setOverflowLeft(nextOffset > 1);
+      setOverflowRight(nextOffset < maxOff - 1);
+      return nextOffset;
+    });
+  }, [root, cursor, lineIO]);
 
   if (lineIO) {
     const renderLineCursor = () => (
@@ -173,8 +175,7 @@ export function MathRenderer({
         {isActiveSlot && cursor.index === 0 && (
           <span className={`math-cursor ${overwrite ? 'math-cursor--overwrite' : ''}`} />
         )}
-        {showEmptyBox && !isActiveSlot && <span className="math-empty-slot" aria-hidden="true" />}
-        {showEmptyBox && isActiveSlot && <span className="math-empty-slot" aria-hidden="true" />}
+        {showEmptyBox && <span className="math-empty-slot" aria-hidden="true" />}
         {slot.nodes.map((node, i) => (
           <Fragment key={node.id}>
             {renderNode(node, path, i, depth)}

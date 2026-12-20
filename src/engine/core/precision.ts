@@ -24,13 +24,14 @@ export function round15(value: Decimal): Decimal {
   if (!value.isFinite()) {
     throw new CalcError('Math ERROR', 'Non-finite result');
   }
-  if (value.abs().gte(MAX_CASIO_MAG)) {
-    throw new CalcError('Math ERROR', 'Overflow (> 1e100)');
-  }
   if (value.abs().lt('1e-99') && !value.isZero()) {
     return new CalcDecimal(0);
   }
   const r = value.toSignificantDigits(15, Decimal.ROUND_HALF_UP);
+  // Check overflow AFTER rounding so 9.9999999999999995e99 -> 1e100 throws (T1-08)
+  if (r.abs().gte(MAX_CASIO_MAG)) {
+    throw new CalcError('Math ERROR', 'Overflow (> 1e100)');
+  }
   if (r.isZero()) return new CalcDecimal(0);
   return r;
 }
@@ -127,7 +128,8 @@ export function formatDecimal(raw: Decimal, opts: FormatOptions): string {
       return applySeparator(`${mant}×10^0`, opts.decimalSep);
     }
     if (opts.engShift !== undefined && opts.engShift !== null) {
-      return applySeparator(`0×10^${opts.engShift}`, opts.decimalSep);
+      const expStr = opts.engShift < 0 ? `−${Math.abs(opts.engShift)}` : `${opts.engShift}`;
+      return applySeparator(`0×10^${expStr}`, opts.decimalSep);
     }
     return '0';
   }
@@ -152,11 +154,15 @@ export function formatDecimal(raw: Decimal, opts: FormatOptions): string {
 
   if (opts.format === 'FIX') {
     const d = Math.max(0, Math.min(9, opts.fixDigits));
-    const fixed = abs.toDecimalPlaces(d, Decimal.ROUND_HALF_UP).toFixed(d);
-    if (fixed.replace('.', '').length > 10 && abs.gte('1e10')) {
-      return formatSciString(sign, abs, 0, opts.decimalSep, true);
+    const rounded = abs.toDecimalPlaces(d, Decimal.ROUND_HALF_UP);
+    // Avoid −0 / −0.00 when rounding collapses negative value to zero (T1-19)
+    const effectiveSign = rounded.isZero() ? '' : sign;
+    const fixed = rounded.toFixed(d);
+    // Enforce 10-digit display limit even if abs < 1e10 or rounds up to 1e10 (T1-09)
+    if (fixed.replace('.', '').length > 10 || rounded.gte('1e10')) {
+      return formatSciString(effectiveSign, rounded, 0, opts.decimalSep, true);
     }
-    return applySeparator(`${sign}${fixed}`, opts.decimalSep);
+    return applySeparator(`${effectiveSign}${fixed}`, opts.decimalSep);
   }
 
   if (opts.format === 'SCI') {
@@ -187,13 +193,21 @@ function formatSciString(
   const mant = abs.div(new CalcDecimal(10).pow(exp));
   let mantStr: string;
   if (trim) {
-    mantStr = stripTrailingZeros(mant.toSignificantDigits(10, Decimal.ROUND_HALF_UP).toFixed(9));
+    const mRounded = mant.toSignificantDigits(10, Decimal.ROUND_HALF_UP);
+    if (mRounded.gte(10)) {
+      const nextExp = exp + 1;
+      const expStr = nextExp < 0 ? `−${Math.abs(nextExp)}` : `${nextExp}`;
+      return applySeparator(`${sign}1×10^${expStr}`, sep);
+    }
+    mantStr = stripTrailingZeros(mRounded.toFixed(9));
   } else {
     const decPlaces = Math.max(0, digits - 1);
     mantStr = mant.toDecimalPlaces(decPlaces, Decimal.ROUND_HALF_UP).toFixed(decPlaces);
     if (mantStr.startsWith('10')) {
       const m2 = mant.div(10).toDecimalPlaces(decPlaces, Decimal.ROUND_HALF_UP).toFixed(decPlaces);
-      return applySeparator(`${sign}${m2}×10^${exp + 1}`, sep);
+      const nextExp = exp + 1;
+      const expStr = nextExp < 0 ? `−${Math.abs(nextExp)}` : `${nextExp}`;
+      return applySeparator(`${sign}${m2}×10^${expStr}`, sep);
     }
   }
   const expStr = exp < 0 ? `−${Math.abs(exp)}` : `${exp}`;
@@ -224,8 +238,9 @@ export function formatDMS(raw: Decimal): string {
     min = min.minus(60);
     dOut = dOut.plus(1);
   }
+  const effectiveSign = dOut.isZero() && min.isZero() && sec.isZero() ? '' : sign;
   const secStr = stripTrailingZeros(sec.toFixed(2));
-  return `${sign}${dOut.toString()}°${min.toString()}′${secStr}″`;
+  return `${effectiveSign}${dOut.toString()}°${min.toString()}′${secStr}″`;
 }
 
 /** Check if Decimal is safely an integer within a bound. */

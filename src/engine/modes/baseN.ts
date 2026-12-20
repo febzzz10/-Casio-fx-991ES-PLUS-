@@ -176,10 +176,18 @@ class BaseNParser {
     const v = this.peekVal();
     if (v === '−' || v === '-') {
       this.consume();
-      // Special-case DEC literal -2147483648 (INT32_MIN)
+      // Special-case DEC literal -2147483648 and -d2147483648 (INT32_MIN, T3-13)
       const next = this.peek();
-      if (this.radix === 'DEC' && next?.type === 'token' && next.kind === 'digit') {
+      if (next?.type === 'token' && next.kind === 'digit' && this.radix === 'DEC') {
         const savedPos = this.pos;
+        const lit = this.consumeLiteral();
+        if (lit === '2147483648') {
+          return INT32_MIN;
+        }
+        this.pos = savedPos;
+      } else if (next?.type === 'token' && next.kind === 'basePrefix' && next.value === 'd') {
+        const savedPos = this.pos;
+        this.consume();
         const lit = this.consumeLiteral();
         if (lit === '2147483648') {
           return INT32_MIN;

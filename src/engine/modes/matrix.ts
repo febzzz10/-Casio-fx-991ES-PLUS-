@@ -88,23 +88,33 @@ export function matTrn(a: Matrix): Matrix {
   return out;
 }
 
-export function matDet(a: Matrix): number {
+function rawDet(a: Matrix): number {
   if (a.rows !== a.cols) {
     throw new CalcError('Dimension ERROR', 'Determinant requires square matrix');
   }
   const d = a.data;
-  if (a.rows === 1) return clean(d[0][0]);
-  if (a.rows === 2) return clean(d[0][0] * d[1][1] - d[0][1] * d[1][0]);
-  const det =
+  if (a.rows === 1) return d[0][0];
+  if (a.rows === 2) return d[0][0] * d[1][1] - d[0][1] * d[1][0];
+  return (
     d[0][0] * (d[1][1] * d[2][2] - d[1][2] * d[2][1]) -
     d[0][1] * (d[1][0] * d[2][2] - d[1][2] * d[2][0]) +
-    d[0][2] * (d[1][0] * d[2][1] - d[1][1] * d[2][0]);
-  return clean(det);
+    d[0][2] * (d[1][0] * d[2][1] - d[1][1] * d[2][0])
+  );
+}
+
+export function matDet(a: Matrix): number {
+  return clean(rawDet(a));
 }
 
 export function matInv(a: Matrix): Matrix {
-  const det = matDet(a);
-  if (Math.abs(det) < 1e-12) {
+  const det = rawDet(a);
+  if (!Number.isFinite(det) || Math.abs(det) >= 1e100) {
+    throw new CalcError('Math ERROR', 'Matrix overflow (> 1e100)');
+  }
+  // Scaled singularity threshold so valid small matrices like 1e-7*I invert cleanly (T4-10)
+  const maxEntry = a.data.reduce((m, row) => Math.max(m, ...row.map(Math.abs)), 0);
+  const detScale = Math.pow(Math.max(maxEntry, 1e-30), a.rows);
+  if (Math.abs(det) <= 1e-12 * detScale) {
     throw new CalcError('Math ERROR', 'Singular matrix');
   }
   const d = a.data;
@@ -202,7 +212,7 @@ class MatrixParser {
         if (left.kind === 'matrix' && right.kind === 'matrix') {
           left = { kind: 'matrix', value: v === '+' ? matAdd(left.value, right.value) : matSub(left.value, right.value) };
         } else if (left.kind === 'scalar' && right.kind === 'scalar') {
-          left = { kind: 'scalar', value: v === '+' ? left.value + right.value : left.value - right.value };
+          left = { kind: 'scalar', value: clean(v === '+' ? left.value + right.value : left.value - right.value) };
         } else {
           throw new CalcError('Dimension ERROR', 'Cannot add scalar and matrix');
         }
@@ -227,7 +237,7 @@ class MatrixParser {
           left =
             left.kind === 'matrix'
               ? { kind: 'matrix', value: matScalarMul(1 / right.value, left.value) }
-              : { kind: 'scalar', value: left.value / right.value };
+              : { kind: 'scalar', value: clean(left.value / right.value) };
         }
       } else {
         break;
@@ -237,7 +247,7 @@ class MatrixParser {
   }
 
   private multiply(a: MatrixEvalValue, b: MatrixEvalValue): MatrixEvalValue {
-    if (a.kind === 'scalar' && b.kind === 'scalar') return { kind: 'scalar', value: a.value * b.value };
+    if (a.kind === 'scalar' && b.kind === 'scalar') return { kind: 'scalar', value: clean(a.value * b.value) };
     if (a.kind === 'scalar' && b.kind === 'matrix') return { kind: 'matrix', value: matScalarMul(a.value, b.value) };
     if (a.kind === 'matrix' && b.kind === 'scalar') return { kind: 'matrix', value: matScalarMul(b.value, a.value) };
     if (a.kind === 'matrix' && b.kind === 'matrix') return { kind: 'matrix', value: matMul(a.value, b.value) };
@@ -266,6 +276,7 @@ class MatrixParser {
         n.type === 'sqrt' ||
         n.type === 'nthRoot' ||
         n.type === 'fraction' ||
+        n.type === 'logBase' ||
         n.type === 'abs';
       if (!canStart) break;
       left = this.multiply(left, this.parsePower());
@@ -284,7 +295,15 @@ class MatrixParser {
         base =
           base.kind === 'matrix'
             ? { kind: 'matrix', value: matPow(base.value, exp.value) }
-            : { kind: 'scalar', value: Math.pow(base.value, exp.value) };
+            : { kind: 'scalar', value: clean(Math.pow(base.value, exp.value)) };
+      } else if (n.type === 'token' && n.kind === 'exp10') {
+        this.consume();
+        if (base.kind !== 'scalar') throw new CalcError('Syntax ERROR', '×10^ requires scalar base');
+        const neg = this.peekVal() === '−' || this.peekVal() === '-';
+        if (neg) this.consume();
+        const exp = this.parsePrimary();
+        if (exp.kind !== 'scalar') throw new CalcError('Syntax ERROR', '×10^ exponent must be scalar');
+        base = { kind: 'scalar', value: clean(base.value * Math.pow(10, neg ? -exp.value : exp.value)) };
       } else {
         break;
       }
@@ -338,15 +357,14 @@ class MatrixParser {
         if (inner.kind === 'matrix') return { kind: 'scalar', value: matDet(inner.value) };
         return { kind: 'scalar', value: Math.abs(inner.value) };
       }
-      // Scalar math function (sin, cos, tan, log, ln, etc.) using full evaluator
+      // Scalar math function (sin, cos, tan, log, ln, etc.) using full evaluator (T4-02)
       if (this.evalCtx) {
         const fnNodes: ExprNode[] = [this.consume()];
         let depth = 1;
         while (!this.isAtEnd() && depth > 0) {
           const t = this.peek()!;
-          if (t.type === 'token' && (t.kind === 'mat' || t.value === '×' || t.value === '÷')) {
-            // Stop before matrix token or outer operator if closing ')' was omitted
-            break;
+          if (t.type === 'token' && t.kind === 'mat') {
+            throw new CalcError('Syntax ERROR', 'Matrix inside scalar function', t.id);
           }
           this.consume();
           fnNodes.push(t);
@@ -355,7 +373,7 @@ class MatrixParser {
             else if (t.value === ')') depth--;
           }
         }
-        return { kind: 'scalar', value: evaluateSlot(createSlot(fnNodes), this.evalCtx).decimal.toNumber() };
+        return { kind: 'scalar', value: clean(evaluateSlot(createSlot(fnNodes), this.evalCtx).decimal.toNumber()) };
       }
       throw new CalcError('Syntax ERROR', `Unsupported function ${n.value}`, n.id);
     }

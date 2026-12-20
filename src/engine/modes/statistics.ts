@@ -91,19 +91,44 @@ export function erf(x: number): number {
   return sign * (1 - erfc);
 }
 
-/** Standard Normal cumulative P(t) = Φ(t) = P(Z ≤ t). */
+/** Direct erfc(x) = 1 - erf(x) avoiding tail cancellation for large |t| (T4-11). */
+function erfc(x: number): number {
+  const ax = Math.abs(x);
+  if (ax < 2.2) return 1 - erf(ax);
+  const tiny = 1e-30;
+  let b = ax;
+  let c = 1 / tiny;
+  let d = 1 / b;
+  let h = d;
+  for (let i = 1; i <= 100; i++) {
+    const a = i / 2;
+    d = a * d + b;
+    if (Math.abs(d) < tiny) d = tiny;
+    c = b + a / c;
+    if (Math.abs(c) < tiny) c = tiny;
+    d = 1 / d;
+    const del = c * d;
+    h *= del;
+    if (Math.abs(del - 1) < 1e-15) break;
+  }
+  return (Math.exp(-ax * ax) / Math.sqrt(Math.PI)) * h;
+}
+
+/** Standard Normal cumulative P(t) = Φ(t) = P(Z ≤ t) without tail cancellation (T4-11). */
 export function normalP(t: number): number {
+  if (t < 0) return 0.5 * erfc(-t / Math.SQRT2);
   return clean(0.5 * (1 + erf(t / Math.SQRT2)));
 }
 
 /** Q(t) = P(0 ≤ Z ≤ t) = Φ(t) - 0.5. */
 export function normalQ(t: number): number {
-  return clean(normalP(t) - 0.5);
+  return clean(0.5 * erf(t / Math.SQRT2));
 }
 
-/** R(t) = P(Z ≥ t) = 1 - Φ(t). */
+/** R(t) = P(Z ≥ t) = 1 - Φ(t) without tail cancellation (T4-11). */
 export function normalR(t: number): number {
-  return clean(1 - normalP(t));
+  if (t > 0) return 0.5 * erfc(t / Math.SQRT2);
+  return clean(0.5 * (1 + erf(-t / Math.SQRT2)));
 }
 
 export function normalT(x: number, meanX: number, sigmaX: number): number {
@@ -171,6 +196,8 @@ export function computeStatSummary(model: StatModel, rows: StatRow[], useFreq = 
   const sX = n > 1 ? Math.sqrt(Math.max(0, m2x / (n - 1))) : NaN;
   const sY = n > 1 ? Math.sqrt(Math.max(0, m2y / (n - 1))) : NaN;
 
+  // Only enforce 1e100 overflow on sumX3/sumX2Y/sumX4 when actually needed (1-VAR shouldn't fail on 1e30, T4-05)
+  const safeOpt = (v: number) => (Number.isFinite(v) && Math.abs(v) < 1e100 ? (Math.abs(v) < 1e-13 ? 0 : v) : NaN);
   const summary: StatSummary = {
     model,
     n: clean(n),
@@ -179,9 +206,9 @@ export function computeStatSummary(model: StatModel, rows: StatRow[], useFreq = 
     sumY: clean(sumY),
     sumY2: clean(sumY2),
     sumXY: clean(sumXY),
-    sumX3: clean(sumX3),
-    sumX2Y: clean(sumX2Y),
-    sumX4: clean(sumX4),
+    sumX3: safeOpt(sumX3),
+    sumX2Y: safeOpt(sumX2Y),
+    sumX4: safeOpt(sumX4),
     meanX: clean(meanX),
     sigmaX: clean(sigmaX),
     sX: Number.isNaN(sX) ? NaN : clean(sX),
@@ -196,12 +223,26 @@ export function computeStatSummary(model: StatModel, rows: StatRow[], useFreq = 
 
   if (model === '1-VAR') return summary;
 
-  // Quadratic regression: y = A + B*x + C*x^2
+  // Quadratic regression: y = A + B*x + C*x^2 using shifted u = x - meanX (eliminates cancellation, T4-01)
   if (model === '_+CX2') {
+    let su = 0, su2 = 0, su3 = 0, su4 = 0, sy0 = 0, suy = 0, su2y = 0;
+    for (const row of rows) {
+      const f = useFreq ? row.freq : 1;
+      if (f === 0) continue;
+      const u = row.x - meanX;
+      const u2 = u * u;
+      su += f * u;
+      su2 += f * u2;
+      su3 += f * u2 * u;
+      su4 += f * u2 * u2;
+      sy0 += f * row.y;
+      suy += f * u * row.y;
+      su2y += f * u2 * row.y;
+    }
     const m = [
-      [n, sumX, sumX2, sumY],
-      [sumX, sumX2, sumX3, sumXY],
-      [sumX2, sumX3, sumX4, sumX2Y],
+      [n, su, su2, sy0],
+      [su, su2, su3, suy],
+      [su2, su3, su4, su2y],
     ];
     for (let col = 0; col < 3; col++) {
       let piv = col;
@@ -221,19 +262,20 @@ export function computeStatSummary(model: StatModel, rows: StatRow[], useFreq = 
       for (let j = i + 1; j < 3; j++) rhs -= m[i][j] * sol[j];
       sol[i] = rhs / m[i][i];
     }
-    summary.regA = clean(sol[0]);
-    summary.regB = clean(sol[1]);
-    summary.regC = clean(sol[2]);
+    // Transform back from u = x - meanX: a0 + a1*(x - μ) + a2*(x - μ)²
+    const a0 = sol[0];
+    const a1 = sol[1];
+    const a2 = sol[2];
+    summary.regC = clean(a2);
+    summary.regB = clean(a1 - 2 * a2 * meanX);
+    summary.regA = clean(a0 - a1 * meanX + a2 * meanX * meanX);
     return summary;
   }
 
-  // Linearized regressions: Y' = A' + B' * X'
+  // Linearized regressions: Y' = A' + B' * X' using two-pass centered covariance (eliminates cancellation, T4-01)
+  const pts: Array<{ f: number; xp: number; yp: number }> = [];
   let sx = 0;
   let sy = 0;
-  let sxx = 0;
-  let syy = 0;
-  let sxy = 0;
-
   for (const row of rows) {
     const f = useFreq ? row.freq : 1;
     if (f === 0) continue;
@@ -258,19 +300,28 @@ export function computeStatSummary(model: StatModel, rows: StatRow[], useFreq = 
       xp = 1 / row.x;
     }
 
+    pts.push({ f, xp, yp });
     sx += f * xp;
     sy += f * yp;
-    sxx += f * xp * xp;
-    syy += f * yp * yp;
-    sxy += f * xp * yp;
   }
 
-  const denom = n * sxx - sx * sx;
-  if (Math.abs(denom) < 1e-14) throw new CalcError('Math ERROR', 'Zero variance in X');
-  const bLin = (n * sxy - sx * sy) / denom;
-  const aLin = (sy - bLin * sx) / n;
-  const rDenom = Math.sqrt(Math.max(0, (n * sxx - sx * sx) * (n * syy - sy * sy)));
-  const r = rDenom < 1e-14 ? 0 : (n * sxy - sx * sy) / rDenom;
+  const mx = sx / n;
+  const my = sy / n;
+  let cxx = 0;
+  let cyy = 0;
+  let cxy = 0;
+  for (const pt of pts) {
+    const dx = pt.xp - mx;
+    const dy = pt.yp - my;
+    cxx += pt.f * dx * dx;
+    cyy += pt.f * dy * dy;
+    cxy += pt.f * dx * dy;
+  }
+  if (cxx < 1e-28) throw new CalcError('Math ERROR', 'Zero variance in X');
+  const bLin = cxy / cxx;
+  const aLin = my - bLin * mx;
+  const rDenom = Math.sqrt(Math.max(0, cxx * cyy));
+  const r = rDenom < 1e-28 ? 0 : cxy / rDenom;
 
   summary.regR = clean(r);
   if (model === 'E_X') {
@@ -368,9 +419,6 @@ export function lookupStatValue(
     case 'Σy': return summary.sumY;
     case 'Σy²': return summary.sumY2;
     case 'Σxy': return summary.sumXY;
-    case 'Σx³': return summary.sumX3;
-    case 'Σx²y': return summary.sumX2Y;
-    case 'Σx⁴': return summary.sumX4;
     case 'minX': return summary.minX;
     case 'maxX': return summary.maxX;
     case 'minY': return summary.minY;
@@ -378,7 +426,18 @@ export function lookupStatValue(
     case 'A': return summary.regA ?? 0;
     case 'B': return summary.regB ?? 0;
     case 'C': return summary.regC ?? 0;
-    case 'r': return summary.regR ?? 0;
+    case 'r':
+      if (summary.regR === undefined) throw new CalcError('Math ERROR', 'r unavailable for this model');
+      return summary.regR;
+    case 'Σx³':
+      if (!Number.isFinite(summary.sumX3)) throw new CalcError('Math ERROR', 'Overflow (> 1e100)');
+      return summary.sumX3;
+    case 'Σx²y':
+      if (!Number.isFinite(summary.sumX2Y)) throw new CalcError('Math ERROR', 'Overflow (> 1e100)');
+      return summary.sumX2Y;
+    case 'Σx⁴':
+      if (!Number.isFinite(summary.sumX4)) throw new CalcError('Math ERROR', 'Overflow (> 1e100)');
+      return summary.sumX4;
     case 'x̂': return estimateX(summary, arg ?? 0);
     case 'ŷ': return estimateY(summary, arg ?? 0);
     case 'P(': return normalP(arg ?? 0);

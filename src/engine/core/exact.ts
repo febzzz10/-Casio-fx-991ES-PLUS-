@@ -72,9 +72,25 @@ export function reduceRational(num: bigint, den: bigint): ExactValue {
 }
 
 /** Split n into k² * s where s is square-free (for reasonable n). */
+/** Exact integer square root for BigInt n >= 0. */
+function isqrtBig(n: bigint): bigint {
+  if (n < 2n) return n;
+  let x0 = n;
+  let x1 = (x0 + 1n) >> 1n;
+  while (x1 < x0) {
+    x0 = x1;
+    x1 = (x0 + n / x0) >> 1n;
+  }
+  return x0;
+}
+
+/** Split n into k² * s where s is square-free (always simplifies exact perfect squares even > 1e7, T1-23). */
 export function simplifySqrtInt(n: bigint): { k: bigint; s: bigint } | null {
-  if (n < 0n || n > 10_000_000n) return null;
+  if (n < 0n) return null;
   if (n === 0n) return { k: 0n, s: 1n };
+  const root = isqrtBig(n);
+  if (root * root === n) return { k: root, s: 1n };
+  if (n > 10_000_000n) return null;
   let k = 1n;
   let s = n;
   let p = 2n;
@@ -301,11 +317,12 @@ export function exactAdd(x: ExactValue, y: ExactValue): ExactValue | null {
   if (x.kind === 'rational' && x.num === 0n) return y;
   if (y.kind === 'rational' && y.num === 0n) return x;
   if (x.kind === 'surd' && y.kind === 'rational') {
+    if (x.extra && x.extra.length > 0) return null; // Never silently drop extra terms (T1-05)
     const r = makeSurd(x.a * y.den + y.num * x.den, x.b * y.den, x.r1, x.c * y.den, x.r2, x.den * y.den);
     return r.kind === 'decimal' ? null : r;
   }
   if (x.kind === 'rational' && y.kind === 'surd') return exactAdd(y, x);
-  if (x.kind === 'surd' && y.kind === 'surd' && x.c === 0n && y.c === 0n) {
+  if (x.kind === 'surd' && y.kind === 'surd' && x.c === 0n && y.c === 0n && !x.extra && !y.extra) {
     const r = makeSurd(
       x.a * y.den + y.a * x.den,
       x.b * y.den,
@@ -334,28 +351,67 @@ export function exactMul(x: ExactValue, y: ExactValue): ExactValue | null {
   if (x.kind === 'pi' && y.kind === 'rational') return exactMul(y, x);
   if (x.kind === 'rational' && y.kind === 'surd') {
     if (y.extra && y.extra.length > 0) {
-      const den = x.den * y.den;
-      const g = y.extra.reduce(
-        (acc, t) => gcdBig(acc, absBig(x.num * t.coeff)),
-        gcdBig(gcdBig(absBig(x.num * y.a), absBig(x.num * y.b)), gcdBig(absBig(x.num * y.c), den))
+      // Normalize denominator sign & enforce MAX_BIG / MAX_DEN caps (T1-04)
+      let den = x.den * y.den;
+      let a = x.num * y.a;
+      let b = x.num * y.b;
+      let c = x.num * y.c;
+      let extra = y.extra.map((t) => ({ rad: t.rad, coeff: x.num * t.coeff }));
+      if (den < 0n) {
+        den = -den;
+        a = -a;
+        b = -b;
+        c = -c;
+        extra = extra.map((t) => ({ rad: t.rad, coeff: -t.coeff }));
+      }
+      const g = extra.reduce(
+        (acc, t) => gcdBig(acc, absBig(t.coeff)),
+        gcdBig(gcdBig(absBig(a), absBig(b)), gcdBig(absBig(c), den))
       );
-      if (den / g > MAX_DEN) return null;
+      const finalDen = den / g;
+      const fa = a / g;
+      const fb = b / g;
+      const fc = c / g;
+      const fExtra = extra.map((t) => ({ rad: t.rad, coeff: t.coeff / g }));
+      if (
+        finalDen > MAX_DEN ||
+        absBig(fa) > MAX_BIG ||
+        absBig(fb) > MAX_BIG ||
+        absBig(fc) > MAX_BIG ||
+        fExtra.some((t) => absBig(t.coeff) > MAX_BIG)
+      ) {
+        return null;
+      }
       return {
         kind: 'surd',
-        a: (x.num * y.a) / g,
-        b: (x.num * y.b) / g,
+        a: fa,
+        b: fb,
         r1: y.r1,
-        c: (x.num * y.c) / g,
+        c: fc,
         r2: y.r2,
-        den: den / g,
-        extra: y.extra.map((t) => ({ rad: t.rad, coeff: (x.num * t.coeff) / g })),
+        den: finalDen,
+        extra: fExtra,
       };
     }
     const r = makeSurd(x.num * y.a, x.num * y.b, y.r1, x.num * y.c, y.r2, x.den * y.den);
     return r.kind === 'decimal' ? null : r;
   }
   if (x.kind === 'surd' && y.kind === 'rational') return exactMul(y, x);
-  if (x.kind === 'surd' && y.kind === 'surd' && x.c === 0n && y.c === 0n) {
+  // Handle (b1√r1 + c1√r2) * (b2√r1 + c2√r2) like (√3+√2)(√3−√2) = 1 (T1-24)
+  if (
+    x.kind === 'surd' && y.kind === 'surd' &&
+    !x.extra && !y.extra &&
+    x.a === 0n && y.a === 0n && x.c !== 0n && y.c !== 0n &&
+    ((x.r1 === y.r1 && x.r2 === y.r2) || (x.r1 === y.r2 && x.r2 === y.r1))
+  ) {
+    const yb = x.r1 === y.r1 ? y.b : y.c;
+    const yc = x.r1 === y.r1 ? y.c : y.b;
+    const rat = x.b * yb * x.r1 + x.c * yc * x.r2;
+    const cross = x.b * yc + x.c * yb;
+    const r = makeSurd(rat, cross, x.r1 * x.r2, 0n, 0n, x.den * y.den);
+    return r.kind === 'decimal' ? null : r;
+  }
+  if (x.kind === 'surd' && y.kind === 'surd' && x.c === 0n && y.c === 0n && !x.extra && !y.extra) {
     // Binomial surd multiplication:
     // (a1 + b1√r1)/d1 * (a2 + b2√r2)/d2
     const den = x.den * y.den;
@@ -428,22 +484,25 @@ export function exactDiv(x: ExactValue, y: ExactValue): ExactValue | null {
       return r.kind === 'rational' ? r : null;
     }
   }
-  if (y.kind === 'surd' && y.a === 0n && y.c !== 0n && !y.extra && x.kind === 'rational') {
-    // Rational divided by (b√r1 + c√r2)/d via conjugate (b√r1 - c√r2)
+  if (
+    y.kind === 'surd' && y.a === 0n && y.c !== 0n && !y.extra &&
+    (x.kind === 'rational' || (x.kind === 'surd' && !x.extra))
+  ) {
+    // Rational or 2-radical surd divided by (b√r1 + c√r2)/d via conjugate (b√r1 - c√r2) (T1-24)
     const norm = y.b * y.b * y.r1 - y.c * y.c * y.r2;
     if (norm === 0n) return null;
     const conj = makeSurd(0n, y.b * y.den, y.r1, -y.c * y.den, y.r2, norm);
     if (conj.kind === 'decimal') return null;
     return exactMul(x, conj);
   }
-  if (y.kind === 'surd' && y.c === 0n) {
+  if (y.kind === 'surd' && y.c === 0n && !y.extra) {
     if (y.a === 0n) {
       // Single radical denominator: (p/q) or surd divided by (b√r / d)
       if (x.kind === 'rational') {
         const r = makeSurd(0n, x.num * y.den, y.r1, 0n, 0n, x.den * y.b * y.r1);
         return r.kind === 'decimal' ? null : r;
       }
-      if (x.kind === 'surd' && x.c === 0n) {
+      if (x.kind === 'surd' && x.c === 0n && !x.extra) {
         const r = makeSurd(x.b * y.den * y.r1, x.a * y.den, y.r1, 0n, 0n, x.den * y.b * y.r1);
         if (x.a === 0n) {
           const r2 = makeSurd(0n, x.b * y.den, x.r1 * y.r1, 0n, 0n, x.den * y.b * y.r1);
@@ -592,6 +651,11 @@ export function hasExactForm(ex: ExactValue | null): boolean {
   if (!ex) return false;
   if (ex.kind === 'decimal') return false;
   if (ex.kind === 'rational' && ex.den === 1n) return false;
+  if (ex.kind === 'pi' && ex.num === 0n) {
+    const oN = ex.offsetNum ?? 0n;
+    const oD = ex.offsetDen ?? 1n;
+    return oN !== 0n && oD !== 1n;
+  }
   return true;
 }
 
@@ -662,8 +726,16 @@ export function exactToAst(ex: ExactValue, fractionStyle: FractionStyle = 'd/c')
       ]);
     }
     case 'pi': {
-      const hasOffset = ex.offsetNum && ex.offsetNum !== 0n && ex.offsetDen;
-      if (ex.num === 0n && !hasOffset) return createSlot([createToken('digit', '0')]);
+      const hasOffset = Boolean(ex.offsetNum && ex.offsetNum !== 0n && ex.offsetDen);
+      if (ex.num === 0n) {
+        if (!hasOffset) return createSlot([createToken('digit', '0')]);
+        const oN = ex.offsetNum!;
+        const oD = ex.offsetDen!;
+        const negO = oN < 0n;
+        const absON = absBig(oN);
+        if (oD === 1n) return createSlot([...(negO ? [createToken('op', '−')] : []), ...tokensForText(absON.toString())]);
+        return createSlot([...(negO ? [createToken('op', '−')] : []), createFraction(tokensForText(absON.toString()), tokensForText(oD.toString()))]);
+      }
       const neg = ex.num < 0n;
       const absN = absBig(ex.num);
       const piNumNodes: ExprNode[] =

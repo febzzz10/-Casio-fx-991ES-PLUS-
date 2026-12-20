@@ -2,7 +2,7 @@ import type { AngleUnit, CmplxFormat, DecimalSeparator, DisplayFormat, FractionS
 import type { ExprNode, Slot } from '../ast/types';
 import { CalcError } from '../errors';
 import { decimalToRational, exactToString } from '../core/exact';
-import { CalcDecimal, formatDecimal } from '../core/precision';
+import { CalcDecimal, casioTan, formatDecimal } from '../core/precision';
 import { CONST_BY_CODE } from '../../data/constants';
 
 export interface Complex {
@@ -16,9 +16,10 @@ export interface ComplexEvalResult {
 }
 
 export function cClean(z: Complex): Complex {
+  // Only snap tiny floating-point noise relative to Casio 1e-99 underflow (T3-18)
   return {
-    re: Math.abs(z.re) < 1e-13 ? 0 : z.re,
-    im: Math.abs(z.im) < 1e-13 ? 0 : z.im,
+    re: Math.abs(z.re) < 1e-99 ? 0 : z.re,
+    im: Math.abs(z.im) < 1e-99 ? 0 : z.im,
   };
 }
 
@@ -54,7 +55,9 @@ export function cArgRad(z: Complex): number {
   if (z.re === 0 && z.im === 0) {
     throw new CalcError('Math ERROR', 'arg(0) is undefined');
   }
-  return Math.atan2(z.im, z.re);
+  // Treat negative-zero imaginary on negative real axis as +π (T3-19)
+  const im = z.im === 0 ? 0 : z.im;
+  return Math.atan2(im, z.re);
 }
 
 export function angleToRad(val: number, unit: AngleUnit): number {
@@ -122,7 +125,13 @@ export function formatComplex(
   fixDigits = 2,
   sciDigits = 5
 ): string {
-  const clean = cClean(z);
+  // Snap tiny imaginary/real trig residue (e.g. 1e-16) only when formatting for display
+  const raw = cClean(z);
+  const mag = Math.max(Math.abs(raw.re), Math.abs(raw.im), 1);
+  const clean: Complex = {
+    re: Math.abs(raw.re) < 1e-13 * mag ? 0 : raw.re,
+    im: Math.abs(raw.im) < 1e-13 * mag ? 0 : raw.im,
+  };
   const fmt = (n: number) =>
     formatDecimal(new CalcDecimal(n), {
       format: displayFormat,
@@ -167,13 +176,13 @@ export function formatComplexExact(
     if (rs && ts && (rs.includes('/') || ts.includes('/'))) return `${rs}∠${ts}`;
     return null;
   }
-  const reS = clean.re === 0 ? '0' : fmtPart(clean.re);
-  const imS = clean.im === 0 ? '0' : fmtPart(Math.abs(clean.im));
+  const reS = Math.abs(clean.re) < 1e-12 ? '0' : fmtPart(clean.re);
+  const imS = Math.abs(clean.im) < 1e-12 ? '0' : fmtPart(Math.abs(clean.im));
   if (!reS || !imS) return null;
   if (!reS.includes('/') && !imS.includes('/')) return null;
-  if (clean.im === 0) return reS;
+  if (imS === '0') return reS;
   const imUnit = imS === '1' ? 'i' : `${imS}i`;
-  if (clean.re === 0) return clean.im < 0 ? `−${imUnit}` : imUnit;
+  if (reS === '0') return clean.im < 0 ? `−${imUnit}` : imUnit;
   return `${reS}${clean.im < 0 ? '−' : '+'}${imUnit}`.replace(/\./g, decimalSep === 'COMMA' ? ',' : '.');
 }
 
@@ -280,7 +289,7 @@ class ComplexParser {
       const n = this.peek()!;
       const canStart =
         (n.type === 'token' &&
-          (n.kind === 'const' || n.kind === 'var' || n.kind === 'func' || n.value === '(')) ||
+          (n.kind === 'const' || n.kind === 'var' || n.kind === 'func' || n.kind === 'digit' || n.kind === 'dot' || n.value === '(')) ||
         n.type === 'sqrt' ||
         n.type === 'fraction' ||
         n.type === 'abs';
@@ -295,13 +304,41 @@ class ComplexParser {
     let left = this.parsePower();
     if (this.peekVal() === '∠') {
       this.consume();
-      const angle = this.parsePower();
+      // Use parseUnary so 2∠−90 and 2∠+90 work cleanly (T3-02)
+      const angle = this.parseUnary();
       if (Math.abs(left.im) > 1e-12 || Math.abs(angle.im) > 1e-12) {
         throw new CalcError('Math ERROR', 'Polar operands must be real');
       }
       left = cFromPolar(left.re, angle.re, this.ctx.angleUnit);
     }
     return left;
+  }
+
+  private parseExp10Exponent(): number {
+    let neg = false;
+    while (!this.isAtEnd()) {
+      const v = this.peekVal();
+      if (v === '−' || v === '-') {
+        neg = !neg;
+        this.consume();
+      } else if (v === '+') {
+        this.consume();
+      } else break;
+    }
+    const n = this.peek();
+    if (!n) throw new CalcError('Syntax ERROR', 'Missing exponent after ×10^');
+    let expVal: Complex;
+    if (n.type === 'token' && (n.kind === 'digit' || n.kind === 'dot')) {
+      expVal = this.parsePrimary();
+    } else if (n.type === 'token' && n.value === '(') {
+      this.consume();
+      expVal = this.parseAddSub();
+      if (this.peekVal() === ')') this.consume();
+    } else {
+      throw new CalcError('Syntax ERROR', 'Invalid exponent after ×10^', n.id);
+    }
+    if (Math.abs(expVal.im) > 1e-12) throw new CalcError('Math ERROR', 'Complex exponent not supported');
+    return neg ? -expVal.re : expVal.re;
   }
 
   private parsePower(): Complex {
@@ -323,12 +360,10 @@ class ComplexParser {
         }
         base = cPow(base, exp.re);
       } else if (n.type === 'token' && n.kind === 'exp10') {
+        // Parse only simple numeric/parenthesized exponent so 2×10^3i = 2000i (T3-03)
         this.consume();
-        const exp = this.parseUnary();
-        if (Math.abs(exp.im) > 1e-12) {
-          throw new CalcError('Math ERROR', 'Complex exponent not supported');
-        }
-        const scale = Math.pow(10, exp.re);
+        const exp = this.parseExp10Exponent();
+        const scale = Math.pow(10, exp);
         base = cClean({ re: base.re * scale, im: base.im * scale });
       } else {
         break;
@@ -401,7 +436,7 @@ class ComplexParser {
           const x = arg.re;
           if (n.value === 'sin(') return { re: Math.sin(angleToRad(x, this.ctx.angleUnit)), im: 0 };
           if (n.value === 'cos(') return { re: Math.cos(angleToRad(x, this.ctx.angleUnit)), im: 0 };
-          if (n.value === 'tan(') return { re: Math.tan(angleToRad(x, this.ctx.angleUnit)), im: 0 };
+          if (n.value === 'tan(') return { re: casioTan(new CalcDecimal(x), this.ctx.angleUnit).toNumber(), im: 0 };
           if (n.value === 'ln(') return { re: Math.log(x), im: 0 };
           if (n.value === 'log(') return { re: Math.log10(x), im: 0 };
           throw new CalcError('Syntax ERROR', `Unsupported function ${n.value}`, n.id);

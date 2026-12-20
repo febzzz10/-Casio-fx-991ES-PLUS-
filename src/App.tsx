@@ -70,6 +70,7 @@ export function App() {
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [lightDesk, setLightDesk] = useState(false);
   const [solarCovered, setSolarCovered] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const pressTimerRef = useRef<number | null>(null);
   const skipNextPersistRef = useRef(false);
   const kbdShiftArmedRef = useRef(false);
@@ -104,44 +105,63 @@ export function App() {
     [soundEnabled, state.screen, state.clrTarget]
   );
 
-  // Physical keyboard support (handles Shift chords without corrupting *, +, (, ), ^, and respects alpha-lock)
+  // Physical keyboard support (handles Shift chords without corrupting *, +, (, ), ^, !, and respects alpha-lock / modal)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (helpOpen) return;
       if (e.ctrlKey || e.metaKey) return;
       if (e.key === 'Shift') {
+        if (e.repeat) return;
         kbdShiftArmedRef.current = true;
         handlePress('SHIFT');
         return;
       }
       if (e.key === 'Alt') {
+        if (e.repeat) return;
         e.preventDefault();
         kbdShiftArmedRef.current = false;
         handlePress('ALPHA');
         return;
       }
-      // If Shift was armed only by holding the Shift modifier for a printable symbol (*, +, (, ), ^, !, X),
-      // cancel the calculator SHIFT modifier so physical keyboard typing matches the printed character (BUG-02).
-      if (e.shiftKey && kbdShiftArmedRef.current && state.shiftArmed) {
+      if (e.key === '!') {
+        e.preventDefault();
+        kbdShiftArmedRef.current = false;
+        if (!state.shiftArmed) {
+          dispatch({ type: 'KEY', id: 'SHIFT' });
+        }
+        handlePress('RECIP');
+        return;
+      }
+      const isHexKey = state.mode === 'BASE-N' && state.baseRadix === 'HEX' && /^[a-fA-F]$/.test(e.key);
+      const isXKey = e.key === 'x' || e.key === 'X';
+      const mapped = KEYBOARD_MAP[e.key];
+      // Do not swallow SHIFT on unmapped keys (e.g. Shift+S).
+      if (!isHexKey && !isXKey && !mapped) return;
+
+      // Cancel SHIFT on printable shifted chords (even if SHIFT was armed via click)
+      // so physical keyboard characters like *, +, (, ), ^, X match what the user typed.
+      if (e.shiftKey && e.key.length === 1 && state.shiftArmed) {
         kbdShiftArmedRef.current = false;
         dispatch({ type: 'KEY', id: 'SHIFT' });
       }
-      if (state.mode === 'BASE-N' && state.baseRadix === 'HEX' && /^[a-fA-F]$/.test(e.key)) {
+      if (isHexKey) {
         const hexKey: Record<string, KeyId> = {
           A: 'NEG', B: 'DMS', C: 'HYP', D: 'SIN', E: 'COS', F: 'TAN',
         };
         e.preventDefault();
+        kbdShiftArmedRef.current = false;
         handlePress(hexKey[e.key.toUpperCase()]);
         return;
       }
-      if (e.key === 'x' || e.key === 'X') {
+      if (isXKey) {
         e.preventDefault();
+        kbdShiftArmedRef.current = false;
         if (!state.alphaArmed && !state.alphaLocked) {
           dispatch({ type: 'KEY', id: 'ALPHA' });
         }
         dispatch({ type: 'KEY', id: 'RPAREN' });
         return;
       }
-      const mapped = KEYBOARD_MAP[e.key];
       if (!mapped) return;
       e.preventDefault();
       kbdShiftArmedRef.current = false;
@@ -149,7 +169,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handlePress, state.mode, state.baseRadix, state.shiftArmed, state.alphaArmed, state.alphaLocked]);
+  }, [handlePress, helpOpen, state.mode, state.baseRadix, state.shiftArmed, state.alphaArmed, state.alphaLocked]);
 
   const constantsRef: ReferenceItem[] = useMemo(
     () => SCIENTIFIC_CONSTANTS.map((c) => ({ code: c.code, label: `${c.symbol} (${c.name})`, detail: `${c.value} ${c.unit}` })),
@@ -160,32 +180,99 @@ export function App() {
     []
   );
 
+  const fmtNum = useCallback(
+    (n: number | null) => {
+      if (n === null || !Number.isFinite(n)) return 'ERROR';
+      return formatDecimal(new CalcDecimal(n), {
+        format: state.setup.displayFormat,
+        fixDigits: state.setup.fixDigits,
+        sciDigits: state.setup.sciDigits,
+        decimalSep: state.setup.decimalSep,
+      });
+    },
+    [state.setup.displayFormat, state.setup.fixDigits, state.setup.sciDigits, state.setup.decimalSep]
+  );
+
+  const formatEqnResultValue = useCallback(
+    (cur: CalculatorState['eqnResults'][number] | undefined) => {
+      if (!cur) return '';
+      if (typeof cur.value === 'string') return cur.value;
+      if (state.eqnShowExact && cur.exact) {
+        const reStr = exactToString(cur.exact, state.setup.fractionStyle);
+        if (!cur.exactIm) return reStr;
+        const imRaw = exactToString(cur.exactIm, state.setup.fractionStyle);
+        const imNeg = imRaw.startsWith('−') || imRaw.startsWith('-');
+        const imMag = imNeg ? imRaw.slice(1) : imRaw;
+        const imUnit = imMag === '1' ? 'i' : `${imMag}i`;
+        if (reStr === '0') return imNeg ? `−${imUnit}` : imUnit;
+        return `${reStr}${imNeg ? '−' : '+'}${imUnit}`;
+      }
+      return formatComplex(
+        cur.value,
+        'a+bi',
+        state.setup.angleUnit,
+        state.setup.decimalSep,
+        state.setup.displayFormat,
+        state.setup.fixDigits,
+        state.setup.sciDigits
+      );
+    },
+    [
+      state.eqnShowExact,
+      state.setup.fractionStyle,
+      state.setup.angleUnit,
+      state.setup.decimalSep,
+      state.setup.displayFormat,
+      state.setup.fixDigits,
+      state.setup.sciDigits,
+    ]
+  );
+
   const handleCopy = useCallback(() => {
-    const text = state.resultText || '0';
+    let text = state.resultText || '0';
+    if (state.screen === 'EQN_RESULT') {
+      text = formatEqnResultValue(state.eqnResults[state.eqnResultIdx]) || '0';
+    } else if (state.screen === 'SOLVE_RESULT') {
+      text = state.solveResult?.x ?? '0';
+    } else if (state.screen === 'TABLE_GRID') {
+      const fx = state.tableRows[state.tableRowIdx]?.fx;
+      text = fx === null || fx === undefined ? 'ERROR' : fmtNum(fx);
+    } else if (state.screen === 'MAT_RESULT') {
+      text = fmtNum(state.matResult.data[state.matRowIdx]?.[state.matColIdx] ?? 0);
+    } else if (state.screen === 'VCT_RESULT') {
+      text = fmtNum(state.vctResult[state.vctIdx] ?? 0);
+    }
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(text);
     }
-  }, [state.resultText]);
+  }, [
+    state.screen,
+    state.resultText,
+    state.eqnResults,
+    state.eqnResultIdx,
+    state.solveResult,
+    state.tableRows,
+    state.tableRowIdx,
+    state.matResult,
+    state.matRowIdx,
+    state.matColIdx,
+    state.vctResult,
+    state.vctIdx,
+    formatEqnResultValue,
+    fmtNum,
+  ]);
 
   const pressDigit = (n: number) => () => handlePress(DIGIT_KEYS[n]);
 
   const memNonZero = useMemo(() => {
     try {
+      const cm = state.complexMemory.M;
+      if (cm && (Math.abs(cm.re) > 0 || Math.abs(cm.im) > 0)) return true;
       return !new CalcDecimal(state.memory.M || '0').isZero();
     } catch {
       return false;
     }
-  }, [state.memory.M]);
-
-  const fmtNum = (n: number | null) => {
-    if (n === null || !Number.isFinite(n)) return 'ERROR';
-    return formatDecimal(new CalcDecimal(n), {
-      format: state.setup.displayFormat,
-      fixDigits: state.setup.fixDigits,
-      sciDigits: state.setup.sciDigits,
-      decimalSep: state.setup.decimalSep,
-    });
-  };
+  }, [state.memory.M, state.complexMemory.M]);
 
   const canScrollUp =
     state.screen === 'SETUP_MENU' ||
@@ -406,32 +493,7 @@ export function App() {
           cur && state.eqnShowExact && cur.exact && !cur.exactIm && state.setup.ioMode === 'MATH_O'
             ? exactToAst(cur.exact, state.setup.fractionStyle)
             : null;
-        const formatExactComplex = (re: NonNullable<typeof cur>['exact'], im: NonNullable<typeof cur>['exactIm']) => {
-          if (!re) return '';
-          if (!im) return exactToString(re, state.setup.fractionStyle);
-          const reStr = exactToString(re, state.setup.fractionStyle);
-          const imRaw = exactToString(im, state.setup.fractionStyle);
-          const imNeg = imRaw.startsWith('−') || imRaw.startsWith('-');
-          const imMag = imNeg ? imRaw.slice(1) : imRaw;
-          const imUnit = imMag === '1' ? 'i' : `${imMag}i`;
-          if (reStr === '0') return imNeg ? `−${imUnit}` : imUnit;
-          return `${reStr}${imNeg ? '−' : '+'}${imUnit}`;
-        };
-        const valText = !cur
-          ? ''
-          : typeof cur.value === 'string'
-            ? cur.value
-            : state.eqnShowExact && cur.exact
-              ? formatExactComplex(cur.exact, cur.exactIm)
-              : formatComplex(
-                  cur.value,
-                  'a+bi',
-                  state.setup.angleUnit,
-                  state.setup.decimalSep,
-                  state.setup.displayFormat,
-                  state.setup.fixDigits,
-                  state.setup.sciDigits
-                );
+        const valText = formatEqnResultValue(cur);
         return (
           <div className="lcd-menu" style={{ justifyContent: 'space-between' }}>
             <div className="lcd-prompt-line">{cur?.label ?? 'Result'}</div>
@@ -630,6 +692,7 @@ export function App() {
         onToggleSound={() => setSoundEnabled((v) => !v)}
         onToggleDesk={() => setLightDesk((v) => !v)}
         onLoadDemo={() => dispatch({ type: 'LOAD_DEMO' })}
+        onHelpOpenChange={setHelpOpen}
         constantsRef={constantsRef}
         conversionsRef={conversionsRef}
       />

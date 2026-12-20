@@ -324,59 +324,113 @@ class AstParser {
     );
   }
 
+  /** Parse signed numeric/simple exponent for `×10^` so trailing `^2`, `(4)`, `%`, `π`, `×10^2` are NOT swallowed (T1-01, T1-02). */
+  private parseExp10Exponent(): EvalResult {
+    let neg = false;
+    while (!this.isAtEnd()) {
+      const tv = this.peekTokenValue();
+      if (tv === '−' || tv === '-') {
+        neg = !neg;
+        this.consume();
+      } else if (tv === '+') {
+        this.consume();
+      } else {
+        break;
+      }
+    }
+    const n = this.peek();
+    if (!n) throw new CalcError('Syntax ERROR', 'Missing exponent after ×10^');
+    let exp: EvalResult;
+    if (n.type === 'token' && (n.kind === 'digit' || n.kind === 'dot')) {
+      exp = this.parseNumberLiteral();
+    } else if (n.type === 'token' && n.value === '(') {
+      this.consume();
+      exp = this.parseExpression();
+      if (this.peekTokenValue() === ')') this.consume();
+    } else if (n.type === 'fraction') {
+      exp = this.parsePrimary();
+    } else {
+      throw new CalcError('Syntax ERROR', 'Invalid exponent after ×10^', n.id);
+    }
+    return neg ? createExact(exp.decimal.neg(), exp.exact ? exactNeg(exp.exact) : null) : exp;
+  }
+
+  /** Parse signed power operand for `^` stopping before trailing `×10^` (T1-02). */
+  private parsePowerExponent(): EvalResult {
+    const tv = this.peekTokenValue();
+    if (tv === '−' || tv === '-') {
+      this.consume();
+      const val = this.parsePowerExponent();
+      return createExact(val.decimal.neg(), val.exact ? exactNeg(val.exact) : null);
+    }
+    if (tv === '+') {
+      this.consume();
+      return this.parsePowerExponent();
+    }
+    const base = this.parsePostfix();
+    if (!this.isAtEnd()) {
+      const next = this.peek()!;
+      if (next.type === 'token' && next.value === '^') {
+        this.consume();
+        return this.applyPower(base, this.parsePowerExponent(), next.id);
+      }
+      if (next.type === 'power') {
+        return this.parseStackedPowers(base);
+      }
+    }
+    return base;
+  }
+
+  private parseStackedPowers(base: EvalResult): EvalResult {
+    const powers: Array<{ id: string; exp: EvalResult }> = [];
+    while (!this.isAtEnd() && this.peek()!.type === 'power') {
+      const pw = this.consume();
+      if (pw.type === 'power') {
+        powers.push({ id: pw.id, exp: evaluateSlot(pw.exp, this.ctx) });
+      }
+    }
+    let expAcc = powers[powers.length - 1].exp;
+    for (let i = powers.length - 2; i >= 0; i--) {
+      expAcc = this.applyPower(powers[i].exp, expAcc, powers[i + 1].id);
+    }
+    // Mixed PowerNode followed by `^` token is also right-associative (T1-07)
+    if (!this.isAtEnd() && this.peek()!.type === 'token' && this.peekTokenValue() === '^') {
+      const tok = this.consume();
+      expAcc = this.applyPower(expAcc, this.parsePowerExponent(), tok.id);
+    }
+    return this.applyPower(base, expAcc, powers[0].id);
+  }
+
   /** Level 3: right-associative powers (stacked PowerNode or '^' token) & ×10^x */
   private parsePower(): EvalResult {
-    const base = this.parsePostfix();
-    if (this.isAtEnd()) return base;
-
-    const next = this.peek()!;
-    if (next.type === 'power') {
-      // Collect consecutive stacked PowerNodes right-associatively: 2^(3)^(2) => 2^(3^2) = 512
-      const powers: Array<{ id: string; exp: EvalResult }> = [];
-      while (!this.isAtEnd() && this.peek()!.type === 'power') {
-        const pw = this.consume();
-        if (pw.type === 'power') {
-          powers.push({ id: pw.id, exp: evaluateSlot(pw.exp, this.ctx) });
-        }
-      }
-      let expAcc = powers[powers.length - 1].exp;
-      for (let i = powers.length - 2; i >= 0; i--) {
-        expAcc = this.applyPower(powers[i].exp, expAcc, powers[i + 1].id);
-      }
-      let result = this.applyPower(base, expAcc, powers[0].id);
-      while (!this.isAtEnd()) {
-        const tok = this.peek()!;
-        if (tok.type === 'token' && tok.value === '^') {
+    let base = this.parsePostfix();
+    while (!this.isAtEnd()) {
+      const next = this.peek()!;
+      if (next.type === 'token' && next.kind === 'exp10') {
+        this.consume();
+        const expVal = this.parseExp10Exponent();
+        const pow10 = new CalcDecimal(10).pow(expVal.decimal);
+        const dec = base.decimal.times(pow10);
+        base = createExact(dec, exactFromDecimal(dec));
+        // Continue parsing trailing postfix '%' (e.g. 1e2%) or subsequent '^'/'×10^'
+        if (!this.isAtEnd() && this.peek()!.type === 'token' && this.peekTokenValue() === '%') {
           this.consume();
-          const expVal = this.parseUnary();
-          result = this.applyPower(result, expVal, tok.id);
-        } else if (tok.type === 'token' && tok.kind === 'exp10') {
-          this.consume();
-          const expVal = this.parseUnary();
-          const pow10 = new CalcDecimal(10).pow(expVal.decimal);
-          const dec = result.decimal.times(pow10);
-          result = createExact(dec, exactFromDecimal(dec));
-        } else {
-          break;
+          const pDec = base.decimal.div(100);
+          base = createExact(pDec, exactFromDecimal(pDec));
         }
+        continue;
       }
-      return result;
+      if (next.type === 'power') {
+        base = this.parseStackedPowers(base);
+        continue;
+      }
+      if (next.type === 'token' && next.value === '^') {
+        this.consume();
+        base = this.applyPower(base, this.parsePowerExponent(), next.id);
+        continue;
+      }
+      break;
     }
-
-    if (next.type === 'token' && next.value === '^') {
-      this.consume();
-      const expVal = this.parseUnary();
-      return this.applyPower(base, expVal, next.id);
-    }
-
-    if (next.type === 'token' && next.kind === 'exp10') {
-      this.consume();
-      const expVal = this.parseUnary();
-      const pow10 = new CalcDecimal(10).pow(expVal.decimal);
-      const dec = base.decimal.times(pow10);
-      return createExact(dec, exactFromDecimal(dec));
-    }
-
     return base;
   }
 
@@ -422,19 +476,19 @@ class AstParser {
         base.exact?.kind === 'surd' &&
         exp.decimal.eq(2)
       ) {
-        // Handle (√6 ± √2)/4 squared = (2 ± √3)/4 via direct exact algebraic expansion
+        // Handle (√6 ± √2)/4 squared = (2 ± √3)/4 safely without non-null assertion crash (T1-03)
         const s = base.exact;
-        if (s.a === 0n && s.c !== 0n) {
+        if (s.a === 0n && s.c !== 0n && !s.extra) {
+          const denSq = s.den * s.den;
           const numConst = s.b * s.b * s.r1 + s.c * s.c * s.r2;
           const numRad = 2n * s.b * s.c;
           const rad = s.r1 * s.r2;
-          const sq = exactAdd(
-            exactDiv({ kind: 'rational', num: numConst, den: 1n }, { kind: 'rational', num: s.den * s.den, den: 1n })!,
-            exactDiv(
-              { kind: 'surd', a: 0n, b: numRad, r1: rad, c: 0n, r2: 0n, den: 1n },
-              { kind: 'rational', num: s.den * s.den, den: 1n }
-            )!
+          const p1 = exactDiv({ kind: 'rational', num: numConst, den: 1n }, { kind: 'rational', num: denSq, den: 1n });
+          const p2 = exactDiv(
+            { kind: 'surd', a: 0n, b: numRad, r1: rad, c: 0n, r2: 0n, den: 1n },
+            { kind: 'rational', num: denSq, den: 1n }
           );
+          const sq = p1 && p2 ? exactAdd(p1, p2) : null;
           ex = sq && sq.kind !== 'decimal' ? sq : null;
         }
       } else if (dec.isInteger()) {
@@ -508,12 +562,19 @@ class AstParser {
         };
         if (canStartNum()) {
           const m = this.parsePrimary();
+          // Reject implicit factors like 1°2X° (T1-18)
+          if (this.peekTokenValue() !== 'DMS_SEP' && canStartNum()) {
+            throw new CalcError('Syntax ERROR', 'Invalid DMS literal');
+          }
           minDec = m.decimal;
           minEx = m.exact;
           if (this.peekTokenValue() === 'DMS_SEP') {
             this.consume();
             if (canStartNum()) {
               const s = this.parsePrimary();
+              if (this.peekTokenValue() !== 'DMS_SEP' && canStartNum()) {
+                throw new CalcError('Syntax ERROR', 'Invalid DMS literal');
+              }
               secDec = s.decimal;
               secEx = s.exact;
               if (this.peekTokenValue() === 'DMS_SEP') this.consume();
@@ -558,7 +619,7 @@ class AstParser {
     // Standalone ×10^x means 1 × 10^x
     if (node.type === 'token' && node.kind === 'exp10') {
       this.consume();
-      const exp = this.parseUnary();
+      const exp = this.parseExp10Exponent();
       const dec = new CalcDecimal(10).pow(exp.decimal);
       return createExact(dec, exactFromDecimal(dec));
     }
@@ -582,7 +643,8 @@ class AstParser {
       if (node.value === 'π') return createExact(PI_DEC, { kind: 'pi', num: 1n, den: 1n });
       if (node.value === 'e') return createExact(E_DEC, null);
       if (node.value === 'Ran#') {
-        const r = new CalcDecimal(Math.random()).toDecimalPlaces(3);
+        // Floor to 3 decimals so Ran# is strictly in [0.000, 0.999] (T1-21)
+        const r = new CalcDecimal(Math.floor(Math.random() * 1000)).div(1000);
         return createExact(r, exactFromDecimal(r));
       }
       if (node.value.startsWith('CONST_')) {
@@ -632,12 +694,9 @@ class AstParser {
       const sign = whole.decimal.isNegative() ? -1 : 1;
       const fracDec = num.decimal.div(den.decimal).times(sign);
       const dec = whole.decimal.plus(fracDec);
-      const exact = combineExact(
-        dec,
-        whole.exact,
-        combineExact(fracDec, num.exact, den.exact, exactDiv),
-        exactAdd
-      );
+      const rawFracEx = combineExact(num.decimal.div(den.decimal), num.exact, den.exact, exactDiv);
+      const signedFracEx = rawFracEx ? (sign < 0 ? exactNeg(rawFracEx) : rawFracEx) : null;
+      const exact = combineExact(dec, whole.exact, signedFracEx, exactAdd);
       return createExact(dec, exact);
     }
 
@@ -922,10 +981,10 @@ export function parsePlainExpressionToSlot(text: string): Slot {
         continue;
       }
       if (ch === 'e') {
-        // Scientific notation like 1e-3 or 2e5 vs Euler's constant e
+        // Scientific notation like 1e-3 or 1e−3 vs Euler's constant e (T1-16)
         const prev = i > 0 ? s[i - 1] : '';
         const next = i + 1 < s.length ? s[i + 1] : '';
-        if (prev >= '0' && prev <= '9' && (next === '-' || next === '+' || (next >= '0' && next <= '9'))) {
+        if (prev >= '0' && prev <= '9' && (next === '-' || next === '−' || next === '+' || (next >= '0' && next <= '9'))) {
           nodes.push(createToken('exp10', '×10^', '×10'));
         } else {
           nodes.push(createToken('const', 'e'));
@@ -940,17 +999,25 @@ export function parsePlainExpressionToSlot(text: string): Slot {
           nodes.push(createSqrt(inner.nodes));
           i = inner.nextIdx;
         } else {
-          // Single number/constant (with optional leading sign) immediately after √
+          // Single number/constant/variable (with optional leading sign) immediately after √ (T1-16)
           const radNodes: ExprNode[] = [];
           if (s[i] === '-' || s[i] === '−' || s[i] === '+') {
             radNodes.push(createToken('op', s[i] === '-' ? '−' : s[i]));
             i++;
           }
-          while (i < s.length && ((s[i] >= '0' && s[i] <= '9') || s[i] === '.' || s[i] === 'π')) {
-            if (s[i] === 'π') radNodes.push(createToken('const', 'π'));
-            else if (s[i] === '.') radNodes.push(createToken('dot', '.'));
-            else radNodes.push(createToken('digit', s[i]));
+          if (i < s.length && ['A', 'B', 'C', 'D', 'E', 'F', 'X', 'Y', 'M'].includes(s[i])) {
+            radNodes.push(createToken('var', s[i]));
             i++;
+          } else if (i < s.length && s[i] === 'e') {
+            radNodes.push(createToken('const', 'e'));
+            i++;
+          } else {
+            while (i < s.length && ((s[i] >= '0' && s[i] <= '9') || s[i] === '.' || s[i] === 'π')) {
+              if (s[i] === 'π') radNodes.push(createToken('const', 'π'));
+              else if (s[i] === '.') radNodes.push(createToken('dot', '.'));
+              else radNodes.push(createToken('digit', s[i]));
+              i++;
+            }
           }
           nodes.push(createSqrt(radNodes));
         }
@@ -966,6 +1033,11 @@ export function parsePlainExpressionToSlot(text: string): Slot {
         i += 4;
         continue;
       }
+      if (s.startsWith('PreAns', i)) {
+        nodes.push(createToken('var', 'PreAns'));
+        i += 6;
+        continue;
+      }
       if (s.startsWith('Ans', i)) {
         nodes.push(createToken('var', 'Ans'));
         i += 3;
@@ -974,8 +1046,10 @@ export function parsePlainExpressionToSlot(text: string): Slot {
       const funcs = [
         'sinh⁻¹(', 'cosh⁻¹(', 'tanh⁻¹(',
         'sin⁻¹(', 'cos⁻¹(', 'tan⁻¹(',
+        'asin(', 'acos(', 'atan(',
         'sinh(', 'cosh(', 'tanh(',
         'sin(', 'cos(', 'tan(',
+        'Pol(', 'Rec(',
         'RanInt#(', 'Rnd(',
         'log(', 'ln(', 'Abs(',
       ];

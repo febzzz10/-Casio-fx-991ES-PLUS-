@@ -442,16 +442,26 @@ function isWrappableOperandNode(node: ExprNode): boolean {
     if (node.kind === 'postfix') return true;
     return false;
   }
-  return node.type === 'power' || node.type === 'sqrt' || node.type === 'nthRoot' || node.type === 'abs';
+  return (
+    node.type === 'power' ||
+    node.type === 'sqrt' ||
+    node.type === 'nthRoot' ||
+    node.type === 'abs' ||
+    node.type === 'logBase'
+  );
 }
 
-/** Smart fraction insertion: wraps contiguous preceding operand (including `(expr)^n` / `sin(x)^n`) into numerator. */
+/** Smart fraction insertion: wraps contiguous preceding operand (including `(expr)^n`, `(expr)!`, `2×10^3`, `log_b(x)`) into numerator. */
 export function insertFractionSmart(root: Slot, cursor: CursorPos): AstState {
   const slot = getSlotAtPath(root, cursor.path);
   let start = cursor.index;
 
-  // Step backward past any trailing power nodes first so (1+2)^2 and sin(30)^2 wrap completely
-  while (start > 0 && slot.nodes[start - 1].type === 'power') {
+  // Step backward past any trailing power nodes or postfix tokens (!, %, °, etc.) first (T2-03)
+  while (
+    start > 0 &&
+    (slot.nodes[start - 1].type === 'power' ||
+      (slot.nodes[start - 1].type === 'token' && (slot.nodes[start - 1] as TokenNode).kind === 'postfix'))
+  ) {
     start--;
   }
 
@@ -476,11 +486,14 @@ export function insertFractionSmart(root: Slot, cursor: CursorPos): AstState {
       i--;
     }
     if (!matched) {
-      // Unmatched ')' — do not wrap nonsense, create empty fraction at cursor
       start = cursor.index;
     }
   } else {
-    while (start > 0 && isWrappableOperandNode(slot.nodes[start - 1])) {
+    while (
+      start > 0 &&
+      (isWrappableOperandNode(slot.nodes[start - 1]) ||
+        (slot.nodes[start - 1].type === 'token' && (slot.nodes[start - 1] as TokenNode).kind === 'exp10'))
+    ) {
       start--;
     }
   }
@@ -689,6 +702,14 @@ export function deleteBackward(root: Slot, cursor: CursorPos): AstState {
       };
     }
 
+    // If in a populated power.exp, exit before the power node without silently dropping the exponent (T2-08)
+    if (parentNode.type === 'power' && parentNode.exp.nodes.length > 0) {
+      return {
+        root,
+        cursor: { path: parentPath, index: seg.nodeIndex },
+      };
+    }
+
     // In first slot: unwrap surviving nodes back into parent slot without silently dropping siblings (BUG-23)
     const replacement: ExprNode[] = [];
     for (const c of children) {
@@ -696,14 +717,10 @@ export function deleteBackward(root: Slot, cursor: CursorPos): AstState {
         replacement.push(...c.slot.nodes);
       }
     }
-    // For power node whose exponent is unwrapped, only unwrap if parent has no base merging ambiguity
-    const finalReplacement = parentNode.type === 'power' && parentNode.exp.nodes.length > 0
-      ? []
-      : replacement;
 
     const nextRoot = updateSlotAtPath(root, parentPath, (s) => {
       const next = s.nodes.slice();
-      next.splice(seg.nodeIndex, 1, ...finalReplacement);
+      next.splice(seg.nodeIndex, 1, ...replacement);
       return { ...s, nodes: next };
     });
     return {

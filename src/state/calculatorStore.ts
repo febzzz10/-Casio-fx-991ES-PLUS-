@@ -42,7 +42,7 @@ import {
   splitEquationSlot,
   type UserVar,
 } from '../engine/core/solver';
-import { isCalcError, type CalcErrorCode } from '../engine/errors';
+import { CalcError, isCalcError, type CalcErrorCode } from '../engine/errors';
 import { evaluateBaseNSlot, formatBaseN, type Radix } from '../engine/modes/baseN';
 import {
   evaluateComplexSlot,
@@ -430,6 +430,13 @@ function applyEvalResult(
       }
     }
   }
+  // Keep complexMemory in sync when COMP writes Ans/PreAns/sideEffects (T3-05)
+  const nextComplexMem = { ...state.complexMemory };
+  delete nextComplexMem.Ans;
+  delete nextComplexMem.PreAns;
+  if (res.sideEffects) {
+    for (const k of Object.keys(res.sideEffects)) delete nextComplexMem[k];
+  }
 
   const useExact =
     !forceDecimal &&
@@ -465,6 +472,7 @@ function applyEvalResult(
   return {
     ...state,
     memory: nextMem,
+    complexMemory: nextComplexMem,
     resultText,
     resultPrefix,
     resultAst: exactAst,
@@ -541,6 +549,8 @@ function switchMode(state: CalculatorState, mode: CalcMode): CalculatorState {
     resultShowingExact: false,
     resultDmsMode: false,
     resultEngExp: null,
+    resultPolPair: null,
+    resultRecPair: null,
     hasResult: false,
     pendingStatements: [],
     shiftArmed: false,
@@ -550,6 +560,7 @@ function switchMode(state: CalculatorState, mode: CalcMode): CalculatorState {
     rclArmed: false,
     overwrite: false,
     error: null,
+    historyIndex: -1,
     menuPage: 0,
     promptInput: '',
     matPickAction: 'DIM',
@@ -603,7 +614,7 @@ function editBufferKey(buf: string, key: KeyId, pristine = false, shift = false)
 function parseCellValue(buf: string, fallback = 0, state?: CalculatorState): number {
   const t = buf.trim();
   if (!t || t === '.') return fallback;
-  if (t === '-') return 0;
+  if (t === '-') throw new CalcError('Syntax ERROR', 'Invalid literal "-"');
   const direct = Number(t);
   if (Number.isFinite(direct)) return direct;
   if (state) {
@@ -813,10 +824,17 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
             displayTxt = fmt(val, base.setup);
           }
           const nextMem = { ...base.memory, [v]: valStr };
+          const syncedComplexMem = base.mode === 'CMPLX'
+            ? nextComplexMem
+            : (() => {
+                const copy = { ...base.complexMemory };
+                delete copy[v];
+                return copy;
+              })();
           return {
             ...base,
             memory: nextMem,
-            complexMemory: nextComplexMem,
+            complexMemory: syncedComplexMem,
             stoArmed: false,
             resultPrefix: `Ans→${v}`,
             resultText: displayTxt,
@@ -853,11 +871,13 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
           hasResult: true,
         };
       }
+      const recalledInt = Math.trunc(Number(raw)) | 0;
       return {
         ...base,
         rclArmed: false,
+        ...(base.mode === 'BASE-N' ? { baseAns: recalledInt } : {}),
         resultPrefix: `${v}=`,
-        resultText: base.mode === 'BASE-N' ? formatBaseN(Math.trunc(Number(raw)) | 0, base.baseRadix) : fmt(val, base.setup),
+        resultText: base.mode === 'BASE-N' ? formatBaseN(recalledInt, base.baseRadix) : fmt(val, base.setup),
         resultDecimal: val.toString(),
         resultAst: null,
         hasResult: true,
@@ -893,6 +913,12 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
           resultAst: null,
           resultExact: null,
           resultDecimal: null,
+          resultComplex: null,
+          resultComplexFormat: null,
+          resultPolPair: null,
+          resultRecPair: null,
+          resultDmsMode: false,
+          resultEngExp: null,
           resultShowingExact: false,
           hasResult: true,
           historyIndex: nextIdx,
@@ -919,6 +945,12 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
         resultAst: null,
         resultExact: null,
         resultDecimal: null,
+        resultComplex: null,
+        resultComplexFormat: null,
+        resultPolPair: null,
+        resultRecPair: null,
+        resultDmsMode: false,
+        resultEngExp: null,
         resultShowingExact: false,
         hasResult: true,
         historyIndex: nextIdx,
@@ -973,7 +1005,15 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
           resultShowingExact: toExact,
           resultText: toExact
             ? exactStr
-            : formatComplex(base.resultComplex, fmtKind, base.setup.angleUnit, base.setup.decimalSep),
+            : formatComplex(
+                base.resultComplex,
+                fmtKind,
+                base.setup.angleUnit,
+                base.setup.decimalSep,
+                base.setup.displayFormat,
+                base.setup.fixDigits,
+                base.setup.sciDigits
+              ),
         };
       }
       const nextFmt = fmtKind === 'r∠θ' ? 'a+bi' : 'r∠θ';
@@ -981,7 +1021,15 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
         ...base,
         resultComplexFormat: nextFmt,
         resultShowingExact: false,
-        resultText: formatComplex(base.resultComplex, nextFmt, base.setup.angleUnit, base.setup.decimalSep),
+        resultText: formatComplex(
+          base.resultComplex,
+          nextFmt,
+          base.setup.angleUnit,
+          base.setup.decimalSep,
+          base.setup.displayFormat,
+          base.setup.fixDigits,
+          base.setup.sciDigits
+        ),
       };
     }
     if (base.hasResult && base.resultDecimal) {
@@ -1025,6 +1073,30 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
       resultAst: null,
       resultText: fmt(val, base.setup, nextExp),
     };
+  }
+
+  // Handle BASE-N HEX direct A–F (incl. DMS -> B!) BEFORE global DMS handler (T2-02 / T3-01)
+  if (base.mode === 'BASE-N' && !S && !A) {
+    if (key === 'SQR' || key === 'POW' || key === 'LOG' || key === 'LN') {
+      const targetRadix: Radix =
+        key === 'SQR' ? 'DEC' : key === 'POW' ? 'HEX' : key === 'LOG' ? 'BIN' : 'OCT';
+      if (base.hasResult) {
+        return {
+          ...base,
+          baseRadix: targetRadix,
+          resultText: formatBaseN(base.baseAns, targetRadix),
+        };
+      }
+      return { ...base, baseRadix: targetRadix };
+    }
+    if (base.baseRadix === 'HEX') {
+      const hexMap: Partial<Record<KeyId, string>> = {
+        NEG: 'A', DMS: 'B', HYP: 'C', SIN: 'D', COS: 'E', TAN: 'F',
+      };
+      if (hexMap[key]) {
+        return insertRawToken(base, 'digit', hexMap[key]!);
+      }
+    }
   }
 
   if (key === 'DMS' && !A && !S) {
@@ -1080,11 +1152,18 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
         const iv = base.hasResult
           ? base.baseAns
           : evaluateBaseNSlot(base.expr, base.baseRadix, base.baseAns, makeIntVars(base.memory));
-        const curM = Math.trunc(Number(base.memory.M || '0')) | 0;
-        const nextM = S ? (curM - iv) | 0 : (curM + iv) | 0;
+        const curM = Math.trunc(Number(base.memory.M || '0'));
+        const sumM = S ? curM - iv : curM + iv;
+        if (!Number.isSafeInteger(sumM) || sumM < -2147483648 || sumM > 2147483647) {
+          throw new CalcError('Math ERROR', '32-bit integer overflow');
+        }
+        const nextM = sumM | 0;
+        const copyComplex = { ...base.complexMemory };
+        delete copyComplex.M;
         return {
           ...base,
           memory: { ...base.memory, M: String(nextM) },
+          complexMemory: copyComplex,
           baseAns: iv,
           resultPrefix: S ? 'Ans→M−' : 'Ans→M+',
           resultText: formatBaseN(iv, base.baseRadix),
@@ -1100,14 +1179,17 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
               const r = base.mode === 'MATRIX'
                 ? evaluateMatrixSlot(base.expr, base.matrices, makeEvalContext(base))
                 : evaluateVectorSlot(base.expr, base.vectors, makeEvalContext(base));
-              if (r.kind !== 'scalar') throw { code: 'Dimension ERROR' };
+              if (r.kind !== 'scalar') throw new CalcError('Dimension ERROR', 'M+ requires scalar');
               return new CalcDecimal(r.value);
             })();
         const curM = new CalcDecimal(base.memory.M || '0');
         const nextM = S ? curM.minus(val) : curM.plus(val);
+        const copyComplex = { ...base.complexMemory };
+        delete copyComplex.M;
         return {
           ...base,
           memory: { ...base.memory, M: nextM.toString() },
+          complexMemory: copyComplex,
           resultPrefix: S ? 'Ans→M−' : 'Ans→M+',
           resultText: fmt(val, base.setup),
           resultDecimal: val.toString(),
@@ -1121,9 +1203,12 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
           : evaluateSlot(base.expr, makeEvalContext(base)).decimal;
       const curM = new CalcDecimal(base.memory.M || '0');
       const nextM = S ? curM.minus(val) : curM.plus(val);
+      const copyComplex = { ...base.complexMemory };
+      delete copyComplex.M;
       return {
         ...base,
         memory: { ...base.memory, M: nextM.toString() },
+        complexMemory: copyComplex,
         resultPrefix: S ? 'Ans→M−' : 'Ans→M+',
         resultText: fmt(val, base.setup),
         resultDecimal: val.toString(),
@@ -1243,7 +1328,10 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
   if (key === 'DIV') return S ? insertRawToken(base, 'op', 'C', undefined, true) : insertRawToken(base, 'op', '÷', undefined, true);
   if (key === 'LPAREN') return S ? insertRawToken(base, 'postfix', '%', undefined, true) : insertRawToken(base, 'punct', '(');
   if (key === 'RPAREN') return S ? insertRawToken(base, 'punct', ',') : insertRawToken(base, 'punct', ')');
-  if (key === 'NEG') return S ? insertRawToken(base, 'op', '∠') : insertRawToken(base, 'op', '−');
+  if (key === 'NEG') {
+    if (S && base.mode === 'BASE-N') return base;
+    return S ? insertRawToken(base, 'op', '∠') : insertRawToken(base, 'op', '−');
+  }
   if (key === 'ENG' && base.mode === 'CMPLX') return insertRawToken(base, 'const', 'i');
 
   // Scientific templates & functions (auto-prepend Ans for postfix powers/recip/factorial)
@@ -1267,7 +1355,7 @@ export function calculatorReducer(state: CalculatorState, key: KeyId): Calculato
 function evaluateCurrentExpression(state: CalculatorState, forceDecimal: boolean): CalculatorState {
   // Mode 7: TABLE transitions to Start? prompt
   if (state.mode === 'TABLE') {
-    if (state.expr.nodes.length === 0) return handleError(state, { code: 'Syntax ERROR' });
+    if (state.expr.nodes.length === 0) return handleError(state, new CalcError('Syntax ERROR', 'Empty expression'));
     return {
       ...state,
       tableExpr: cloneSlot(state.expr),
@@ -1284,6 +1372,7 @@ function evaluateCurrentExpression(state: CalculatorState, forceDecimal: boolean
       return {
         ...state,
         baseAns: val,
+        resultPrefix: '',
         resultText: formatBaseN(val, state.baseRadix),
         resultAst: null,
         hasResult: true,
@@ -1331,6 +1420,7 @@ function evaluateCurrentExpression(state: CalculatorState, forceDecimal: boolean
         resultComplexFormat: res.displayFormat,
         resultShowingExact: false,
         resultDecimal: String(res.value.re),
+        resultPrefix: '',
         resultText: text,
         resultAst: null,
         hasResult: true,
@@ -1533,7 +1623,7 @@ function handleSubScreen(state: CalculatorState, key: KeyId, _S: boolean, _A: bo
           return { ...state, setup: { ...DEFAULT_SETUP }, screen: 'MAIN', resultText: 'Reset Setup', hasResult: true };
         }
         if (state.clrTarget === 'MEMORY') {
-          return { ...state, memory: { ...DEFAULT_MEMORY }, screen: 'MAIN', resultText: 'Reset Memory', hasResult: true };
+          return { ...state, memory: { ...DEFAULT_MEMORY }, complexMemory: {}, screen: 'MAIN', resultText: 'Reset Memory', hasResult: true };
         }
         return createInitialState(false);
       }
@@ -1661,15 +1751,18 @@ function handleSubScreen(state: CalculatorState, key: KeyId, _S: boolean, _A: bo
       if (buf !== null) return { ...state, statCellBuf: buf };
       if (key === 'EQUALS') {
         try {
-          const val = parseCellValue(state.statCellBuf, 0, state);
           const rows = state.statRows.map((r) => ({ ...r }));
-          while (rows.length <= state.statRowIdx) rows.push({ x: 0, y: 0, freq: 1 });
-          if (state.statColIdx === 0) rows[state.statRowIdx].x = val;
-          else if (is1Var && state.statColIdx === 1) rows[state.statRowIdx].freq = val;
-          else if (state.statColIdx === 1) rows[state.statRowIdx].y = val;
-          else rows[state.statRowIdx].freq = val;
-          // Advance row index WITHOUT pushing a phantom {x:0,y:0,freq:1} row (BUG-01)
-          return { ...state, statRows: rows, statRowIdx: state.statRowIdx + 1, statCellBuf: '' };
+          // Pressing = on empty cell preserves existing row value (T4-06)
+          if (state.statCellBuf.trim() !== '') {
+            const val = parseCellValue(state.statCellBuf, 0, state);
+            while (rows.length <= state.statRowIdx) rows.push({ x: 0, y: 0, freq: 1 });
+            if (state.statColIdx === 0) rows[state.statRowIdx].x = val;
+            else if (is1Var && state.statColIdx === 1) rows[state.statRowIdx].freq = val;
+            else if (state.statColIdx === 1) rows[state.statRowIdx].y = val;
+            else rows[state.statRowIdx].freq = val;
+          }
+          const nextRow = Math.min(rows.length, state.statRowIdx + 1);
+          return { ...state, statRows: rows, statRowIdx: nextRow, statCellBuf: '' };
         } catch (err) {
           return handleError(state, err);
         }
